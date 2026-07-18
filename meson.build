@@ -275,6 +275,10 @@ if build_standalone
   if bluez.allowed()
     conf.set('HAVE_BLUEZ', '1')
   endif
+  floss = get_option('floss').disable_auto_if(host_machine.system() != 'linux')
+  if floss.allowed()
+    conf.set('HAVE_FLOSS', '1')
+  endif
   host_cpu = host_machine.cpu_family()
   hsi = get_option('hsi').require(host_machine.system() == 'linux').require(
     host_cpu in ['x86', 'x86_64']
@@ -958,6 +962,7 @@ if build_daemon
   summary(
     {
       'bluez': bluez.allowed(),
+      'floss': floss.allowed(),
       'libusb': libusb,
       'hsi': hsi,
       'lvfs_metadata_format': lvfs_metadata_format,

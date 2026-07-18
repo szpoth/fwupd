@@ -75,6 +75,9 @@ endif
 if bluez.allowed()
   fwupd_engine_src += 'fu-bluez-backend.c'
 endif
+if floss.allowed()
+  fwupd_engine_src += 'fu-floss-backend.c'
+endif
 
 # include event message file
 if host_machine.system() == 'windows'

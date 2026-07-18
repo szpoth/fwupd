@@ -15,6 +15,12 @@ option(
   description: 'BlueZ support',
 )
 option(
+  'floss',
+  type: 'feature',
+  value: 'disabled',
+  description: 'Floss Bluetooth support',
+)
+option(
   'build',
   type: 'combo',
   choices: ['all', 'standalone', 'library'],

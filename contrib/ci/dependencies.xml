@@ -98,11 +98,13 @@
   <dependency id="clang">
     <distro id="ubuntu">
       <package variant="x86_64" />
+      <package variant="aarch64" />
     </distro>
   </dependency>
   <dependency id="clang-tools">
     <distro id="ubuntu">
       <package variant="x86_64" />
+      <package variant="aarch64" />
     </distro>
   </dependency>
   <dependency id="clang-format">

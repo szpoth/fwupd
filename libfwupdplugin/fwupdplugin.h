@@ -70,6 +70,7 @@
 #include <libfwupdplugin/fu-firmware-common.h>
 #include <libfwupdplugin/fu-firmware.h>
 #include <libfwupdplugin/fu-fit-firmware.h>
+#include <libfwupdplugin/fu-floss-device.h>
 #include <libfwupdplugin/fu-fmap-firmware.h>
 #include <libfwupdplugin/fu-fuzzer.h>
 #include <libfwupdplugin/fu-heci-device.h>

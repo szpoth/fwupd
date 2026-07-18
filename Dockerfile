@@ -1,0 +1,83 @@
+# -*- mode: dockerfile -*-
+FROM ubuntu:rolling
+ENV CI_NETWORK=true
+ENV CC=clang
+RUN echo fubar > /etc/machine-id
+RUN set -euxo pipefail; \
+    export DEBIAN_FRONTEND=noninteractive; \
+    apt-get update; \
+    apt-get install --yes --no-install-recommends \
+    python3-apt \
+    sudo \
+    bash-completion \
+    clang \
+    clang-tools \
+    dbus-x11 \
+    debhelper \
+    devscripts \
+    dh-strip-nondeterminism \
+    fakeroot \
+    fontconfig \
+    fonts-noto \
+    gettext \
+    gi-docgen \
+    gir1.2-pango-1.0 \
+    git \
+    gnome-desktop-testing \
+    gnu-efi \
+    gnutls-bin \
+    gnutls-dev \
+    gobject-introspection \
+    hwdata \
+    jq \
+    libblkid-dev \
+    libcairo-dev \
+    libcairo-gobject2 \
+    libcurl4-gnutls-dev \
+    libdrm-dev \
+    libflashrom-dev \
+    libfreetype-dev \
+    libftdi1-dev \
+    libgirepository1.0-dev \
+    libglib2.0-dev \
+    libjaylink-dev \
+    liblzma-dev \
+    libmbim-glib-dev \
+    libmm-glib-dev \
+    libmnl-dev \
+    libpci-dev \
+    libpolkit-gobject-1-dev \
+    libqmi-glib-dev \
+    libreadline-dev \
+    libsqlite3-dev \
+    libsystemd-dev \
+    libtss2-dev \
+    libumockdev-dev \
+    libusb-1.0-0-dev \
+    libxmlb-dev \
+    lintian \
+    locales \
+    meson \
+    pkg-config \
+    polkitd \
+    python3-dbusmock \
+    python3-gi-cairo \
+    python3-jinja2 \
+    python3-markdown \
+    python3-packaging \
+    python3-pefile \
+    python3-pygments \
+    python3-requests \
+    python3-typogrify \
+    python3-venv \
+    python3-virtualenv \
+    shared-mime-info \
+    shellcheck \
+    systemd-dev \
+    texlive-fonts-recommended \
+    udev \
+    umockdev \
+    valac \
+    valgrind-if-available; \
+    apt-get clean
+WORKDIR /github/workspace

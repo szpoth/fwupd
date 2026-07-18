@@ -141,6 +141,7 @@ fwupdplugin_src = [
   'fu-firmware.c', # fuzzing
   'fu-firmware-common.c', # fuzzing
   'fu-fit-firmware.c', # fuzzing
+  'fu-floss-device.c',
   'fu-fmap-firmware.c', # fuzzing
   'fu-fuzzer.c', # fuzzing
   'fu-hid-descriptor.c', # fuzzing
@@ -311,6 +312,7 @@ fwupdplugin_headers = [
   'fu-firmware-common.h',
   'fu-firmware.h',
   'fu-fit-firmware.h',
+  'fu-floss-device.h',
   'fu-fmap-firmware.h',
   'fu-heci-device.h',
   'fu-hid-descriptor.h',
@@ -517,6 +519,7 @@ if get_option('tests')
     'efivars',
     'fdt-firmware',
     'firmware',
+    'floss-device',
     'hid-descriptor',
     'hidraw-device',
     'hwids',
