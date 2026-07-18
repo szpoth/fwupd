@@ -1037,7 +1037,7 @@ fu_pixart_tp_plp239_device_flash_erase_sector(FuPixartTpPlp239Device *self,
 		error))
 		return FALSE;
 
-	g_debug("erase sector %u", (guint)erase_sector);
+	g_debug("erase sector %u", erase_sector);
 
 	/* execute erase command */
 	if (!fu_pixart_tp_plp239_device_set_flash_command(self,
@@ -1129,7 +1129,7 @@ fu_pixart_tp_plp239_device_write_section(FuPixartTpPlp239Device *self,
 	guint sector_count;
 	guint first_idx;
 	g_autoptr(FuChunkArray) chunks = NULL;
-	g_autoptr(GInputStream) stream = NULL;
+	g_autoptr(FuInputStream) stream = NULL;
 
 	/* nothing to do */
 	if (fu_firmware_get_size(FU_FIRMWARE(section)) == 0)

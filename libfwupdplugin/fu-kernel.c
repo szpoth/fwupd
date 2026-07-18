@@ -14,6 +14,7 @@
 #include <sys/utsname.h>
 #endif
 
+#include "fu-compressor-stream.h"
 #include "fu-input-stream.h"
 #include "fu-kernel.h"
 #include "fu-path.h"
@@ -241,16 +242,16 @@ fu_kernel_get_config(FuPathStore *pstore, GError **error)
 	    fu_path_store_build_filename(pstore, NULL, FU_PATH_KIND_PROCFS, "config.gz", NULL);
 	if (config_fngz != NULL && g_file_test(config_fngz, G_FILE_TEST_EXISTS)) {
 		g_autoptr(GBytes) payload = NULL;
-		g_autoptr(GConverter) conv = NULL;
-		g_autoptr(GFile) file = g_file_new_for_path(config_fngz);
-		g_autoptr(GInputStream) istream1 = NULL;
-		g_autoptr(GInputStream) istream2 = NULL;
+		g_autoptr(FuInputStream) istream1 = NULL;
+		g_autoptr(FuInputStream) istream2 = NULL;
 
-		istream1 = G_INPUT_STREAM(g_file_read(file, NULL, error));
+		istream1 = fu_input_stream_from_path(config_fngz, error);
 		if (istream1 == NULL)
 			return NULL;
-		conv = G_CONVERTER(g_zlib_decompressor_new(G_ZLIB_COMPRESSOR_FORMAT_GZIP));
-		istream2 = g_converter_input_stream_new(istream1, conv);
+		istream2 =
+		    fu_compressor_stream_new_decompress(istream1, FU_COMPRESSOR_FORMAT_GZIP, error);
+		if (istream2 == NULL)
+			return NULL;
 		payload = fu_input_stream_read_bytes(istream2, 0, G_MAXSIZE, NULL, error);
 		if (payload == NULL)
 			return NULL;
@@ -361,7 +362,7 @@ fu_kernel_check_cmdline_mutable(FuPathStore *pstore, GError **error)
 	g_return_val_if_fail(error == NULL || *error == NULL, FALSE);
 
 	/* not found */
-	grubby_path = fu_path_find_program("grubby", error);
+	grubby_path = fu_path_store_find_program(pstore, "grubby", error);
 	if (grubby_path == NULL)
 		return FALSE;
 
@@ -411,14 +412,14 @@ fu_kernel_check_cmdline_mutable(FuPathStore *pstore, GError **error)
 }
 
 static gboolean
-fu_kernel_set_commandline(const gchar *arg, gboolean enable, GError **error)
+fu_kernel_set_commandline(FuPathStore *pstore, const gchar *arg, gboolean enable, GError **error)
 {
 	g_autofree gchar *output = NULL;
 	g_autofree gchar *arg_string = NULL;
 	g_autofree gchar *grubby_path = NULL;
 	const gchar *argv_grubby[] = {"", "--update-kernel=DEFAULT", "", NULL};
 
-	grubby_path = fu_path_find_program("grubby", error);
+	grubby_path = fu_path_store_find_program(pstore, "grubby", error);
 	if (grubby_path == NULL) {
 		g_prefix_error_literal(error, "failed to find grubby: ");
 		return FALSE;
@@ -430,7 +431,7 @@ fu_kernel_set_commandline(const gchar *arg, gboolean enable, GError **error)
 
 	argv_grubby[0] = grubby_path;
 	argv_grubby[2] = arg_string;
-	return g_spawn_sync(NULL,
+	return g_spawn_sync(NULL, /* nocheck:blocked */
 			    (gchar **)argv_grubby,
 			    NULL,
 			    G_SPAWN_DEFAULT,
@@ -444,6 +445,7 @@ fu_kernel_set_commandline(const gchar *arg, gboolean enable, GError **error)
 
 /**
  * fu_kernel_add_cmdline_arg:
+ * @pstore: a #FuPathStore
  * @arg: (not nullable): key to set
  * @error: (nullable): optional return location for an error
  *
@@ -454,13 +456,17 @@ fu_kernel_set_commandline(const gchar *arg, gboolean enable, GError **error)
  * Since: 1.9.5
  **/
 gboolean
-fu_kernel_add_cmdline_arg(const gchar *arg, GError **error)
+fu_kernel_add_cmdline_arg(FuPathStore *pstore, const gchar *arg, GError **error)
 {
-	return fu_kernel_set_commandline(arg, TRUE, error);
+	g_return_val_if_fail(FU_IS_PATH_STORE(pstore), FALSE);
+	g_return_val_if_fail(arg != NULL, FALSE);
+	g_return_val_if_fail(error == NULL || *error == NULL, FALSE);
+	return fu_kernel_set_commandline(pstore, arg, TRUE, error);
 }
 
 /**
  * fu_kernel_remove_cmdline_arg:
+ * @pstore: a #FuPathStore
  * @arg: (not nullable): key to set
  * @error: (nullable): optional return location for an error
  *
@@ -471,7 +477,10 @@ fu_kernel_add_cmdline_arg(const gchar *arg, GError **error)
  * Since: 1.9.5
  **/
 gboolean
-fu_kernel_remove_cmdline_arg(const gchar *arg, GError **error)
+fu_kernel_remove_cmdline_arg(FuPathStore *pstore, const gchar *arg, GError **error)
 {
-	return fu_kernel_set_commandline(arg, FALSE, error);
+	g_return_val_if_fail(FU_IS_PATH_STORE(pstore), FALSE);
+	g_return_val_if_fail(arg != NULL, FALSE);
+	g_return_val_if_fail(error == NULL || *error == NULL, FALSE);
+	return fu_kernel_set_commandline(pstore, arg, FALSE, error);
 }

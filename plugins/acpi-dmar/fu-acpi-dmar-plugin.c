@@ -22,11 +22,11 @@ fu_acpi_dmar_plugin_add_security_attrs(FuPlugin *plugin, FuSecurityAttrs *attrs)
 	g_autofree gchar *fn = NULL;
 	g_autoptr(FuAcpiDmar) dmar = fu_acpi_dmar_new();
 	g_autoptr(FwupdSecurityAttr) attr = NULL;
-	g_autoptr(GInputStream) stream = NULL;
+	g_autoptr(FuInputStream) stream = NULL;
 	g_autoptr(GError) error_local = NULL;
 
 	/* only Intel */
-	if (fu_cpu_get_vendor() != FU_CPU_VENDOR_INTEL)
+	if (fu_context_get_cpu_vendor(ctx) != FU_CPU_VENDOR_INTEL)
 		return;
 
 	/* create attr */

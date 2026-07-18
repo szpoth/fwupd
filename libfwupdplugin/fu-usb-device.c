@@ -87,6 +87,8 @@ static guint quarks[QUARK_LAST] = {0};
 #define FU_DEVICE_CLAIM_INTERFACE_DELAY 500 /* ms */
 #define FU_USB_DEVICE_OPEN_DELAY	50  /* ms */
 
+#define FU_USB_DEVICE_DESCRIPTOR_SIZE_MAX (18 + (64 * FU_KB)) /* dev descr + max-size raw descr */
+
 static gboolean
 fu_usb_device_libusb_error_to_gerror(gint rc, GError **error)
 {
@@ -277,7 +279,6 @@ fu_usb_device_init(FuUsbDevice *self)
 	priv->cfg_descriptors = g_ptr_array_new_with_free_func((GDestroyNotify)g_object_unref);
 	priv->hid_descriptors = g_ptr_array_new_with_free_func((GDestroyNotify)g_object_unref);
 	fu_device_set_acquiesce_delay(FU_DEVICE(self), 2500);
-	fu_device_register_private_flag(FU_DEVICE(self), FU_DEVICE_PRIVATE_FLAG_HAS_DS20);
 	fu_device_retry_add_recovery(FU_DEVICE(self),
 				     FWUPD_ERROR,
 				     FWUPD_ERROR_PERMISSION_DENIED,
@@ -462,7 +463,7 @@ fu_usb_device_open_internal(FuUsbDevice *self, GError **error)
 	if (priv->usb_device != NULL) {
 		rc = libusb_open(priv->usb_device, &priv->handle);
 	} else {
-#if defined(HAVE_LIBUSB_WRAP_SYS_DEVICE)
+#ifdef HAVE_LIBUSB_WRAP_SYS_DEVICE
 		gint fd;
 		FuIOChannel *io_channel = fu_udev_device_get_io_channel(FU_UDEV_DEVICE(self));
 		if (io_channel == NULL) {
@@ -862,7 +863,7 @@ fu_usb_device_probe_bos_descriptor(FuUsbDevice *self, FuUsbBosDescriptor *bos, G
 {
 	g_autofree gchar *str = NULL;
 	g_autoptr(FuFirmware) ds20 = NULL;
-	g_autoptr(GInputStream) stream = NULL;
+	g_autoptr(FuInputStream) stream = NULL;
 	g_autoptr(FuDeviceLocker) usb_locker = NULL;
 
 	/* parse either type */
@@ -1479,7 +1480,7 @@ fu_usb_device_control_transfer(FuUsbDevice *self,
 	if (fu_device_has_flag(FU_DEVICE(self), FWUPD_DEVICE_FLAG_EMULATED) ||
 	    fu_context_has_flag(fu_device_get_context(FU_DEVICE(self)),
 				FU_CONTEXT_FLAG_SAVE_EVENTS)) {
-		g_autofree gchar *data_base64 = g_base64_encode(data, length);
+		g_autofree gchar *data_base64 = fu_base64_encode(data, length);
 		event_id = g_strdup_printf("ControlTransfer:"
 					   "Direction=0x%02x,"
 					   "RequestType=0x%02x,"
@@ -1611,7 +1612,7 @@ fu_usb_device_bulk_transfer(FuUsbDevice *self,
 	if (fu_device_has_flag(FU_DEVICE(self), FWUPD_DEVICE_FLAG_EMULATED) ||
 	    fu_context_has_flag(fu_device_get_context(FU_DEVICE(self)),
 				FU_CONTEXT_FLAG_SAVE_EVENTS)) {
-		g_autofree gchar *data_base64 = g_base64_encode(data, length);
+		g_autofree gchar *data_base64 = fu_base64_encode(data, length);
 		event_id = g_strdup_printf("BulkTransfer:"
 					   "Endpoint=0x%02x,"
 					   "Data=%s,"
@@ -1715,7 +1716,7 @@ fu_usb_device_interrupt_transfer(FuUsbDevice *self,
 	if (fu_device_has_flag(FU_DEVICE(self), FWUPD_DEVICE_FLAG_EMULATED) ||
 	    fu_context_has_flag(fu_device_get_context(FU_DEVICE(self)),
 				FU_CONTEXT_FLAG_SAVE_EVENTS)) {
-		g_autofree gchar *data_base64 = g_base64_encode(data, length);
+		g_autofree gchar *data_base64 = fu_base64_encode(data, length);
 		event_id = g_strdup_printf("InterruptTransfer:"
 					   "Endpoint=0x%02x,"
 					   "Data=%s,"
@@ -1822,6 +1823,16 @@ fu_usb_device_parse_descriptor(FuUsbDevice *self, GBytes *blob, GError **error)
 	gsize offset = 0;
 	g_autoptr(FuUsbDeviceHdr) st = NULL;
 	g_autoptr(FuUsbInterface) iface_last = NULL;
+
+	/* sanity check */
+	if (g_bytes_get_size(blob) > FU_USB_DEVICE_DESCRIPTOR_SIZE_MAX) {
+		g_set_error(error,
+			    FWUPD_ERROR,
+			    FWUPD_ERROR_INVALID_DATA,
+			    "USB descriptor was too large: limit is 0x%x bytes",
+			    (guint)FU_USB_DEVICE_DESCRIPTOR_SIZE_MAX);
+		return FALSE;
+	}
 
 	st = fu_usb_device_hdr_parse_bytes(blob, offset, error);
 	if (st == NULL)
@@ -3194,10 +3205,9 @@ fu_usb_device_class_init(FuUsbDeviceClass *klass)
 	device_class->convert_version = fu_usb_device_convert_version;
 	device_class->from_json = fu_usb_device_from_json;
 	device_class->add_json = fu_usb_device_add_json;
-
-	/* used as device flags */
+	fu_device_register_private_flag_safe(device_class, FU_DEVICE_PRIVATE_FLAG_HAS_DS20);
 	quarks[QUARK_ADD_INSTANCE_ID_REV] =
-	    g_quark_from_static_string(FU_DEVICE_PRIVATE_FLAG_ADD_INSTANCE_ID_REV);
+	    fu_device_find_private_flag(device_class, FU_DEVICE_PRIVATE_FLAG_ADD_INSTANCE_ID_REV);
 
 	/**
 	 * FuUsbDevice:libusb-device:

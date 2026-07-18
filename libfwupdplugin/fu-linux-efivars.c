@@ -13,6 +13,7 @@
 #include <fcntl.h>
 #include <gio/gunixinputstream.h>
 #include <gio/gunixoutputstream.h>
+#include <glib/gstdio.h>
 #include <linux/fs.h>
 #include <string.h>
 #include <sys/ioctl.h>
@@ -24,6 +25,8 @@
 #include "fwupd-error.h"
 
 #include "fu-efivars-private.h"
+#include "fu-file-input-stream.h"
+#include "fu-input-stream.h"
 #include "fu-linux-efivars.h"
 #include "fu-path.h"
 
@@ -130,8 +133,7 @@ fu_linux_efivars_set_immutable_fd(int fd, gboolean value, gboolean *value_old, G
 static gboolean
 fu_linux_efivars_set_immutable(const gchar *fn, gboolean value, gboolean *value_old, GError **error)
 {
-	gint fd;
-	g_autoptr(GInputStream) istr = NULL;
+	g_autofd gint fd = -1;
 
 	/* not bare-metal */
 	if (!g_str_has_prefix(fn, "/sys"))
@@ -145,14 +147,6 @@ fu_linux_efivars_set_immutable(const gchar *fn, gboolean value, gboolean *value_
 			    FWUPD_ERROR_NOT_FOUND,
 			    "failed to open: %s",
 			    fwupd_strerror(errno));
-		return FALSE;
-	}
-	istr = g_unix_input_stream_new(fd, TRUE);
-	if (istr == NULL) {
-		g_set_error_literal(error,
-				    FWUPD_ERROR,
-				    FWUPD_ERROR_NOT_SUPPORTED,
-				    "failed to create stream");
 		return FALSE;
 	}
 	return fu_linux_efivars_set_immutable_fd(fd, value, value_old, error);
@@ -261,24 +255,22 @@ fu_linux_efivars_get_data(FuEfivars *efivars,
 	FuEfiVariableAttrs attr_tmp;
 	guint64 sz;
 	g_autofree gchar *fn = NULL;
-	g_autoptr(GFile) file = NULL;
 	g_autoptr(GFileInfo) info = NULL;
-	g_autoptr(GInputStream) istr = NULL;
+	g_autoptr(FuInputStream) istr = NULL;
 
 	/* open file as stream */
 	fn = fu_linux_efivars_get_filename(efivars, guid, name, error);
 	if (fn == NULL)
 		return FALSE;
-	file = g_file_new_for_path(fn);
-	istr = G_INPUT_STREAM(g_file_read(file, NULL, error));
+	istr = fu_input_stream_from_path(fn, error);
 	if (istr == NULL) {
 		fwupd_error_convert(error);
 		return FALSE;
 	}
-	info = g_file_input_stream_query_info(G_FILE_INPUT_STREAM(istr),
-					      G_FILE_ATTRIBUTE_STANDARD_SIZE,
-					      NULL,
-					      error);
+	info = fu_file_input_stream_query_info(FU_FILE_INPUT_STREAM(istr),
+					       G_FILE_ATTRIBUTE_STANDARD_SIZE,
+					       NULL,
+					       error);
 	if (info == NULL) {
 		g_prefix_error_literal(error, "failed to get stream info: ");
 		fwupd_error_convert(error);
@@ -297,7 +289,8 @@ fu_linux_efivars_get_data(FuEfivars *efivars,
 	}
 
 	/* read out the attributes */
-	attr_sz = g_input_stream_read(istr, &attr_tmp, sizeof(attr_tmp), NULL, error);
+	attr_sz =
+	    g_input_stream_read(G_INPUT_STREAM(istr), &attr_tmp, sizeof(attr_tmp), NULL, error);
 	if (attr_sz == -1) {
 		g_prefix_error_literal(error, "failed to read attr: ");
 		fwupd_error_convert(error);
@@ -319,7 +312,12 @@ fu_linux_efivars_get_data(FuEfivars *efivars,
 		*data_sz = data_sz_tmp;
 	if (data != NULL) {
 		g_autofree guint8 *data_tmp = g_malloc0(data_sz_tmp);
-		if (!g_input_stream_read_all(istr, data_tmp, data_sz_tmp, NULL, NULL, error)) {
+		if (!g_input_stream_read_all(G_INPUT_STREAM(istr),
+					     data_tmp,
+					     data_sz_tmp,
+					     NULL,
+					     NULL,
+					     error)) {
 			g_prefix_error_literal(error, "failed to read data: ");
 			return FALSE;
 		}
@@ -510,7 +508,7 @@ fu_linux_efivars_set_data(FuEfivars *efivars,
 			  FuEfiVariableAttrs attr,
 			  GError **error)
 {
-	int fd;
+	g_autofd int fd = -1;
 	int open_wflags = O_WRONLY;
 	gboolean was_immutable = TRUE;
 	g_autofree gchar *fn = NULL;
@@ -533,7 +531,7 @@ fu_linux_efivars_set_data(FuEfivars *efivars,
 	/* open file for writing, optionally append */
 	if (attr & FU_EFI_VARIABLE_ATTR_APPEND_WRITE)
 		open_wflags |= O_APPEND;
-	fd = open(fn, open_wflags, S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH);
+	fd = open(fn, open_wflags, S_IRUSR | S_IWUSR);
 	if (fd < 0) {
 		g_set_error(error,
 			    FWUPD_ERROR,
@@ -543,7 +541,7 @@ fu_linux_efivars_set_data(FuEfivars *efivars,
 			    fwupd_strerror(errno));
 		return FALSE;
 	}
-	ostr = g_unix_output_stream_new(fd, TRUE);
+	ostr = g_unix_output_stream_new(g_steal_fd(&fd), TRUE);
 	memcpy(buf, &attr, sizeof(attr));     /* nocheck:blocked */
 	memcpy(buf + sizeof(attr), data, sz); /* nocheck:blocked */
 	if (g_output_stream_write(ostr, buf, sizeof(attr) + sz, NULL, error) < 0) {

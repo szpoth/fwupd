@@ -9,7 +9,9 @@
 #include <fwupdplugin.h>
 
 #include "fu-context-private.h"
+#include "fu-efi-common.h"
 #include "fu-efi-lz77-decompressor.h"
+#include "fu-efi-signature-private.h"
 #include "fu-efi-x509-signature-private.h"
 
 static void
@@ -142,6 +144,31 @@ fu_efi_signature_list_func(void)
 	g_assert_cmpint(sigs_newest->len, ==, 1);
 	sig = g_ptr_array_index(sigs_newest, 0);
 	g_assert_cmpint(fu_firmware_get_version_raw(FU_FIRMWARE(sig)), ==, 2024);
+}
+
+static void
+fu_efi_signature_list_external_func(void)
+{
+	gboolean ret;
+	g_autoptr(FuFirmware) siglist = fu_efi_signature_list_new();
+	g_autoptr(FuEfiSignature) sig = fu_efi_signature_new(FU_EFI_SIGNATURE_KIND_EXTERNAL);
+	g_autoptr(FuEfiX509Signature) sig_x509 = fu_efi_x509_signature_new();
+	g_autoptr(GError) error = NULL;
+
+	/* no sigs */
+	g_assert_false(fu_efi_signature_list_is_external(FU_EFI_SIGNATURE_LIST(siglist)));
+
+	/* only 1 external */
+	ret = fu_firmware_add_image(siglist, FU_FIRMWARE(sig), &error);
+	g_assert_no_error(error);
+	g_assert_true(ret);
+	g_assert_true(fu_efi_signature_list_is_external(FU_EFI_SIGNATURE_LIST(siglist)));
+
+	/* 1 external, 1 certificate */
+	ret = fu_firmware_add_image(siglist, FU_FIRMWARE(sig_x509), &error);
+	g_assert_no_error(error);
+	g_assert_true(ret);
+	g_assert_false(fu_efi_signature_list_is_external(FU_EFI_SIGNATURE_LIST(siglist)));
 }
 
 static void
@@ -304,6 +331,72 @@ fu_efi_load_option_func(void)
 	}
 }
 
+static void
+fu_efi_timestamp_roundtrip_func(void)
+{
+	gboolean ret;
+	g_autoptr(FuStructEfiTime) st_src = fu_struct_efi_time_new();
+	g_autoptr(FuStructEfiTime) st_dst = fu_struct_efi_time_new();
+	g_autoptr(XbBuilderNode) bn = xb_builder_node_new("timestamp");
+	g_autoptr(XbBuilder) builder = xb_builder_new();
+	g_autoptr(XbBuilderSource) source = xb_builder_source_new();
+	g_autoptr(XbSilo) silo = NULL;
+	g_autoptr(XbNode) n = NULL;
+	g_autoptr(GBytes) blob = NULL;
+	g_autoptr(GError) error = NULL;
+	g_autofree gchar *xml = NULL;
+
+	fu_struct_efi_time_set_year(st_src, 2024);
+	fu_struct_efi_time_set_month(st_src, 6);
+	fu_struct_efi_time_set_day(st_src, 15);
+	fu_struct_efi_time_set_hour(st_src, 10);
+	fu_struct_efi_time_set_minute(st_src, 30);
+	fu_struct_efi_time_set_second(st_src, 45);
+
+	fu_efi_timestamp_export(st_src, bn);
+
+	xml = xb_builder_node_export(bn, XB_NODE_EXPORT_FLAG_COLLAPSE_EMPTY, &error);
+	g_assert_no_error(error);
+	g_assert_nonnull(xml);
+
+	blob = g_bytes_new(xml, strlen(xml));
+	ret = xb_builder_source_load_bytes(source, blob, XB_BUILDER_SOURCE_FLAG_NONE, &error);
+	g_assert_no_error(error);
+	g_assert_true(ret);
+	xb_builder_import_source(builder, source);
+	silo = xb_builder_compile(builder, XB_BUILDER_COMPILE_FLAG_NONE, NULL, &error);
+	g_assert_no_error(error);
+	g_assert_nonnull(silo);
+	n = xb_silo_query_first(silo, "timestamp", &error);
+	g_assert_no_error(error);
+	g_assert_nonnull(n);
+
+	fu_efi_timestamp_build(st_dst, n);
+
+	g_assert_cmpint(fu_struct_efi_time_get_year(st_dst), ==, 2024);
+	g_assert_cmpint(fu_struct_efi_time_get_month(st_dst), ==, 6);
+	g_assert_cmpint(fu_struct_efi_time_get_day(st_dst), ==, 15);
+	g_assert_cmpint(fu_struct_efi_time_get_hour(st_dst), ==, 10);
+	g_assert_cmpint(fu_struct_efi_time_get_minute(st_dst), ==, 30);
+	g_assert_cmpint(fu_struct_efi_time_get_second(st_dst), ==, 45);
+}
+
+static void
+fu_efi_timestamp_export_zero_func(void)
+{
+	g_autoptr(FuStructEfiTime) st = fu_struct_efi_time_new();
+	g_autoptr(XbBuilderNode) bn = xb_builder_node_new("timestamp");
+	g_autoptr(GError) error = NULL;
+	g_autofree gchar *xml = NULL;
+
+	fu_efi_timestamp_export(st, bn);
+
+	xml = xb_builder_node_export(bn, XB_NODE_EXPORT_FLAG_COLLAPSE_EMPTY, &error);
+	g_assert_no_error(error);
+	g_assert_nonnull(xml);
+	g_assert_cmpstr(xml, ==, "<timestamp />");
+}
+
 int
 main(int argc, char **argv)
 {
@@ -314,10 +407,13 @@ main(int argc, char **argv)
 	g_test_add_func("/fwupd/efi/load-option/hive", fu_efi_load_option_hive_func);
 	g_test_add_func("/fwupd/efi/x509-signature", fu_efi_x509_signature_func);
 	g_test_add_func("/fwupd/efi/signature-list", fu_efi_signature_list_func);
+	g_test_add_func("/fwupd/efi/signature-list/external", fu_efi_signature_list_external_func);
 #ifdef HAVE_GNUTLS
 	g_test_add_func("/fwupd/efi/variable-authentication2",
 			fu_efi_variable_authentication2_func);
 #endif
 	g_test_add_func("/fwupd/efi/lz77/decompressor", fu_efi_lz77_decompressor_func);
+	g_test_add_func("/fwupd/efi/timestamp/roundtrip", fu_efi_timestamp_roundtrip_func);
+	g_test_add_func("/fwupd/efi/timestamp/export-zero", fu_efi_timestamp_export_zero_func);
 	return g_test_run();
 }

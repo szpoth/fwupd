@@ -21,26 +21,26 @@
 /* 2 byte for get len query */
 #define kDefaultUvcGetLenQueryControlSize 2
 
-const guint8 kLogiTapCameraVersionSelector = 1;
-const guint8 kLogiTapUvcXuAitCustomCsGetMmpResult = 5;
+static const guint8 kLogiTapCameraVersionSelector = 1;
+static const guint8 kLogiTapUvcXuAitCustomCsGetMmpResult = 5;
 
-const guint8 kLogiTapHdmiVerSetData = 0x0B;
+static const guint8 kLogiTapHdmiVerSetData = 0x0B;
 
-const guint8 kLogiUnitIdVidCapExtension = 0x06;
-const guint8 kLogiHdmiVerGetSelector = 2;
+static const guint8 kLogiUnitIdVidCapExtension = 0x06;
+static const guint8 kLogiHdmiVerGetSelector = 2;
 
-const guint8 kLogiTapAitSetMmpCmdFwBurning = 0x01;
-const guint8 kLogiTapVideoAitInitiateSetMMPData = 1;
-const guint kLogiDefaultImageBlockSize = 32;
-const guint8 kLogiUvcXuAitCustomCsSetFwData = 0x03;
+static const guint8 kLogiTapAitSetMmpCmdFwBurning = 0x01;
+static const guint8 kLogiTapVideoAitInitiateSetMMPData = 1;
+static const guint kLogiDefaultImageBlockSize = 32;
+static const guint8 kLogiUvcXuAitCustomCsSetFwData = 0x03;
 
-const guint8 kLogiTapUvcXuAitCustomCsSetMmp = 4;
-const guint kLogiDefaultAitSleepIntervalMs = 1000;
+static const guint8 kLogiTapUvcXuAitCustomCsSetMmp = 4;
+static const guint kLogiDefaultAitSleepIntervalMs = 1000;
 
 /* when finalize Ait, max polling duration is 120sec */
-const guint kLogiDefaultAitFinalizeMaxPollingDurationMs = 120000;
-const guint8 kLogiDefaultAitSuccessValue = 0x00;
-const guint8 kLogiDefaultAitFailureValue = 0x82;
+static const guint kLogiDefaultAitFinalizeMaxPollingDurationMs = 120000;
+static const guint8 kLogiDefaultAitSuccessValue = 0x00;
+static const guint8 kLogiDefaultAitFailureValue = 0x82;
 
 struct _FuLogitechTapHdmiDevice {
 	FuV4lDevice parent_instance;
@@ -235,7 +235,7 @@ fu_logitech_tap_hdmi_device_ait_initiate_update(FuLogitechTapHdmiDevice *self, G
 	if (!fu_logitech_tap_hdmi_device_get_xu_control(self,
 							kLogiUnitIdVidCapExtension,
 							kLogiTapUvcXuAitCustomCsGetMmpResult,
-							(guint8 *)mmp_get_data,
+							mmp_get_data,
 							data_len,
 							error))
 		return FALSE;
@@ -298,7 +298,7 @@ fu_logitech_tap_hdmi_device_ait_finalize_update(FuLogitechTapHdmiDevice *self, G
 			self,
 			kLogiUnitIdVidCapExtension,
 			kLogiTapUvcXuAitCustomCsGetMmpResult,
-			(guint8 *)mmp_get_data,
+			mmp_get_data,
 			data_len,
 			error))
 			return FALSE;
@@ -306,7 +306,8 @@ fu_logitech_tap_hdmi_device_ait_finalize_update(FuLogitechTapHdmiDevice *self, G
 			if (pass == 0)
 				fu_device_sleep(FU_DEVICE(self), 8 * 1000);
 			break;
-		} else if (mmp_get_data[0] == kLogiDefaultAitFailureValue) {
+		}
+		if (mmp_get_data[0] == kLogiDefaultAitFailureValue) {
 			g_set_error(error,
 				    FWUPD_ERROR,
 				    FWUPD_ERROR_INTERNAL,
@@ -364,7 +365,7 @@ fu_logitech_tap_hdmi_device_write_fw(FuLogitechTapHdmiDevice *self,
 		if (!fu_logitech_tap_hdmi_device_set_xu_control(self,
 								kLogiUnitIdVidCapExtension,
 								kLogiUvcXuAitCustomCsSetFwData,
-								(guint8 *)data_pkt,
+								data_pkt,
 								kLogiDefaultImageBlockSize,
 								error))
 			return FALSE;
@@ -390,7 +391,7 @@ fu_logitech_tap_hdmi_device_write_firmware(FuDevice *device,
 {
 	FuLogitechTapHdmiDevice *self = FU_LOGITECH_TAP_HDMI_DEVICE(device);
 	g_autofree gchar *old_firmware_version = NULL;
-	g_autoptr(GInputStream) stream = NULL;
+	g_autoptr(FuInputStream) stream = NULL;
 	g_autoptr(FuChunkArray) chunks = NULL;
 
 	/* for troubleshooting purpose */
@@ -552,8 +553,6 @@ fu_logitech_tap_hdmi_device_init(FuLogitechTapHdmiDevice *self)
 	fu_udev_device_add_open_flag(FU_UDEV_DEVICE(self), FU_IO_CHANNEL_OPEN_FLAG_WRITE);
 	fu_udev_device_add_open_flag(FU_UDEV_DEVICE(self), FU_IO_CHANNEL_OPEN_FLAG_NONBLOCK);
 	fu_device_add_private_flag(FU_DEVICE(self), FU_DEVICE_PRIVATE_FLAG_REPLUG_MATCH_GUID);
-	fu_device_register_private_flag(FU_DEVICE(self),
-					FU_LOGITECH_TAP_HDMI_DEVICE_FLAG_SENSOR_NEEDS_REBOOT);
 }
 
 static void
@@ -564,4 +563,6 @@ fu_logitech_tap_hdmi_device_class_init(FuLogitechTapHdmiDeviceClass *klass)
 	device_class->setup = fu_logitech_tap_hdmi_device_setup;
 	device_class->set_progress = fu_logitech_tap_hdmi_device_set_progress;
 	device_class->write_firmware = fu_logitech_tap_hdmi_device_write_firmware;
+	fu_device_register_private_flag(device_class,
+					FU_LOGITECH_TAP_HDMI_DEVICE_FLAG_SENSOR_NEEDS_REBOOT);
 }

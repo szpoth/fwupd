@@ -9,6 +9,7 @@ fwupdplugin_structs = [
   'fu-cfu.rs', # fuzzing
   'fu-cfu-firmware.rs', # fuzzing
   'fu-config.rs', # fuzzing
+  'fu-compressor.rs', # fuzzing
   'fu-coswid.rs', # fuzzing
   'fu-context.rs', # fuzzing
   'fu-device.rs', # fuzzing
@@ -37,7 +38,6 @@ fwupdplugin_structs = [
   'fu-pci.rs', # fuzzing
   'fu-processor.rs', # fuzzing
   'fu-protobuf.rs', # fuzzing
-  'fu-quirks.rs', # fuzzing
   'fu-sbatlevel-section.rs', # fuzzing
   'fu-security-attrs.rs', # fuzzing
   'fu-smbios.rs', # fuzzing
@@ -96,6 +96,7 @@ fwupdplugin_src = [
   'fu-common.c', # fuzzing
   'fu-common-guid.c',
   'fu-composite-input-stream.c', # fuzzing
+  'fu-compressor-stream.c', # fuzzing
   'fu-config.c', # fuzzing
   'fu-context.c', # fuzzing
   'fu-context-helper.c',
@@ -138,6 +139,7 @@ fwupdplugin_src = [
   'fu-elf-firmware.c', # fuzzing
   'fu-fdt-firmware.c', # fuzzing
   'fu-fdt-image.c', # fuzzing
+  'fu-file-input-stream.c', # fuzzing
   'fu-firmware.c', # fuzzing
   'fu-firmware-common.c', # fuzzing
   'fu-fit-firmware.c', # fuzzing
@@ -161,9 +163,11 @@ fwupdplugin_src = [
   'fu-ifd-firmware.c', # fuzzing
   'fu-ifd-image.c', # fuzzing
   'fu-ifwi-cpd-firmware.c', # fuzzing
+  'fu-ifwi-cpd-image.c', # fuzzing
   'fu-ifwi-fpt-firmware.c', # fuzzing
   'fu-ihex-firmware.c', # fuzzing
   'fu-input-stream.c', # fuzzing
+  'fu-memory-input-stream.c', # fuzzing
   'fu-intel-me-device.c', # fuzzing
   'fu-intel-thunderbolt-firmware.c', # fuzzing
   'fu-intel-thunderbolt-nvm.c', # fuzzing
@@ -189,6 +193,7 @@ fwupdplugin_src = [
   'fu-pkcs7.c',
   'fu-processor-device.c',
   'fu-protobuf.c', # fuzzing
+  'fu-ptr-array.c', # fuzzing
   'fu-oprom-device.c',
   'fu-output-stream.c', # fuzzing
   'fu-plugin.c',
@@ -200,6 +205,7 @@ fwupdplugin_src = [
   'fu-serio-device.c',
   'fu-smbios.c', # fuzzing
   'fu-srec-firmware.c', # fuzzing
+  'fu-stream-input-stream.c', # fuzzing
   'fu-string.c', # fuzzing
   'fu-sum.c', # fuzzing
   'fu-temporary-directory.c', # fuzzing
@@ -264,6 +270,7 @@ fwupdplugin_headers = [
   'fu-chunk-array.h',
   'fu-common-guid.h',
   'fu-common.h',
+  'fu-compressor-stream.h',
   'fu-composite-input-stream.h',
   'fu-config.h',
   'fu-config-private.h',
@@ -309,6 +316,7 @@ fwupdplugin_headers = [
   'fu-endian.h',
   'fu-fdt-firmware.h',
   'fu-fdt-image.h',
+  'fu-file-input-stream.h',
   'fu-firmware-common.h',
   'fu-firmware.h',
   'fu-fit-firmware.h',
@@ -325,9 +333,11 @@ fwupdplugin_headers = [
   'fu-ifd-firmware.h',
   'fu-ifd-image.h',
   'fu-ifwi-cpd-firmware.h',
+  'fu-ifwi-cpd-image.h',
   'fu-ifwi-fpt-firmware.h',
   'fu-ihex-firmware.h',
   'fu-input-stream.h',
+  'fu-memory-input-stream.h',
   'fu-intel-me-device.h',
   'fu-intel-thunderbolt-firmware.h',
   'fu-intel-thunderbolt-nvm.h',
@@ -356,6 +366,7 @@ fwupdplugin_headers = [
   'fu-plugin-private.h',
   'fu-processor-device.h',
   'fu-progress.h',
+  'fu-ptr-array.h',
   'fu-quirks.h',
   'fu-sbatlevel-section.h',
   'fu-security-attr.h',
@@ -365,6 +376,8 @@ fwupdplugin_headers = [
   'fu-smbios.h',
   'fu-smbios-private.h',
   'fu-srec-firmware.h',
+  'fu-stream-input-stream.h',
+  'fu-stream-input-stream-private.h',
   'fu-string.h',
   'fu-sum.h',
   'fu-temporary-directory.h',
@@ -404,7 +417,7 @@ fwupdplugin_headers = [
   'fu-zip-firmware.h',
 ]
 
-introspection_deps = [libxmlb, giounix, libusb]
+introspection_deps = [libxmlb, giounix, glib, libusb]
 
 library_deps = [
   introspection_deps,
@@ -509,6 +522,7 @@ if get_option('tests')
     'cbor',
     'chunk-array',
     'common',
+    'compressor-stream',
     'composite-input-stream',
     'config',
     'context',
@@ -537,10 +551,12 @@ if get_option('tests')
     'plugin',
     'progress',
     'protobuf',
+    'ptr-array',
     'quirks',
     'security-attrs',
     'smbios',
     'srec-firmware',
+    'stream-input-stream',
     'string',
     'struct',
     'temporary-directory',

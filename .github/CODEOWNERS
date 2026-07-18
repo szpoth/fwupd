@@ -28,6 +28,7 @@ plugins/egis-moc/ @jasonhouang
 plugins/elan-kbd/ @hughsie
 plugins/elanfp/ @MichaelCheng04
 plugins/elantp/ @jinglewu @josh-chen-elan
+plugins/elan-ts/ @PaulLiang01043
 plugins/focal-fp/ @waynehuang2022
 plugins/focal-touch/ @waynehuang2022
 plugins/fpc/ @jimzhang2
@@ -62,11 +63,13 @@ plugins/pixart-tp/ @PixartHarris
 plugins/qc-firehose/ @hughsie
 plugins/qc-s5gen2/ @d4s
 plugins/qsi-dock/ @hssinf
+plugins/systemd-pcrlock/ @bluca
 plugins/raydium-tp/ @Maker-Rad
 plugins/realtek-mst/ @tari
 plugins/rp-pico/ @mntmn
 plugins/rts54hub/ @AnyProblem
 plugins/snapd-uefi/ @BAMF0 @bboozzoo
+plugins/starlabs-coreboot/ @Sean-StarLabs
 plugins/sunwinon-hid/ @xiaosa-zhz
 plugins/synaptics-cape/ @CNXT-Simon
 plugins/synaptics-mst/ @ApolloLing

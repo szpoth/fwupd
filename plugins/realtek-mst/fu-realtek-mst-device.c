@@ -315,7 +315,7 @@ fu_realtek_mst_device_flash_iface_read(FuRealtekMstDevice *self,
 	g_return_val_if_fail(address < FLASH_SIZE, FALSE);
 	g_return_val_if_fail(buf_size <= FLASH_SIZE, FALSE);
 
-	g_debug("read %#" G_GSIZE_MODIFIER "x bytes from %#08x", buf_size, address);
+	g_debug("read %#zx bytes from %#08x", buf_size, address);
 
 	/* read must start one byte prior to the desired address and ignore the
 	 * first byte of data, since the first read value is unpredictable */
@@ -461,7 +461,7 @@ fu_realtek_mst_device_flash_iface_write(FuRealtekMstDevice *self,
 	g_autoptr(FuChunkArray) chunks =
 	    fu_chunk_array_new_from_bytes(data, address, FU_CHUNK_PAGESZ_NONE, 256);
 
-	g_debug("write %#" G_GSIZE_MODIFIER "x bytes at %#08x", total_size, address);
+	g_debug("write %#zx bytes at %#08x", total_size, address);
 	for (guint i = 0; i < fu_chunk_array_length(chunks); i++) {
 		g_autoptr(FuChunk) chunk = NULL;
 		guint32 chunk_address;
@@ -689,11 +689,11 @@ fu_realtek_mst_device_read_firmware(FuDevice *device, FuProgress *progress, GErr
 	g_autofree guint8 *image_bytes = NULL;
 	g_autoptr(GBytes) firmware_bytes = NULL;
 
-	if (self->active_bank == FU_REALTEK_MST_DEVICE_FLASH_BANK_USER1)
+	if (self->active_bank == FU_REALTEK_MST_DEVICE_FLASH_BANK_USER1) {
 		bank_address = FLASH_USER1_ADDR;
-	else if (self->active_bank == FU_REALTEK_MST_DEVICE_FLASH_BANK_USER2)
+	} else if (self->active_bank == FU_REALTEK_MST_DEVICE_FLASH_BANK_USER2) {
 		bank_address = FLASH_USER2_ADDR;
-	else {
+	} else {
 		g_set_error(error,
 			    FWUPD_ERROR,
 			    FWUPD_ERROR_NOT_SUPPORTED,

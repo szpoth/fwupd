@@ -9,6 +9,7 @@
 #include "fu-common.h"
 #include "fu-csv-entry.h"
 #include "fu-csv-firmware-private.h"
+#include "fu-input-stream.h"
 #include "fu-string.h"
 
 /**
@@ -90,6 +91,9 @@ fu_csv_entry_get_value_by_column_id(FuCsvEntry *self, const gchar *column_id)
 	g_return_val_if_fail(idx != G_MAXUINT, NULL);
 	g_return_val_if_fail(column_id != NULL, NULL);
 
+	/* the column may be defined in the header but absent from this shorter row */
+	if (idx >= priv->values->len)
+		return NULL;
 	return g_ptr_array_index(priv->values, idx);
 }
 
@@ -200,7 +204,7 @@ fu_csv_entry_parse_token_cb(GString *token, guint token_idx, gpointer user_data,
 
 static gboolean
 fu_csv_entry_parse(FuFirmware *firmware,
-		   GInputStream *stream,
+		   FuInputStream *stream,
 		   FuFirmwareParseFlags flags,
 		   GError **error)
 {
@@ -236,7 +240,6 @@ fu_csv_entry_init(FuCsvEntry *self)
 {
 	FuCsvEntryPrivate *priv = GET_PRIVATE(self);
 	priv->values = g_ptr_array_new_with_free_func(g_free);
-	fu_firmware_set_size_max(FU_FIRMWARE(self), 1 * FU_MB);
 }
 
 static void
@@ -258,6 +261,7 @@ fu_csv_entry_class_init(FuCsvEntryClass *klass)
 	firmware_class->write = fu_csv_entry_write;
 	firmware_class->build = fu_csv_entry_build;
 	firmware_class->export = fu_csv_entry_export;
+	fu_firmware_set_size_max(firmware_class, 1 * FU_MB);
 }
 
 /**

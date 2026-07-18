@@ -125,13 +125,14 @@ fu_device_cfi_device_func(void)
 	g_autoptr(FuContext) ctx = fu_context_new();
 	g_autoptr(FuDevice) device = fu_device_new(ctx);
 	g_autoptr(FuCfiDevice) cfi_device = NULL;
+	g_autoptr(FuProgress) progress = fu_progress_new(G_STRLOC);
 	g_autoptr(GError) error = NULL;
 
 	/* set up test harness */
 	testdatadir = g_test_build_filename(G_TEST_DIST, "tests", "quirks.d", NULL);
 	fu_context_set_path(ctx, FU_PATH_KIND_DATADIR_QUIRKS, testdatadir);
-
-	ret = fu_context_load_quirks(ctx, FU_QUIRKS_LOAD_FLAG_NO_CACHE, &error);
+	fu_context_add_flag(ctx, FU_CONTEXT_FLAG_NO_CACHE);
+	ret = fu_context_load(ctx, progress, FU_CONTEXT_LOAD_FLAG_NONE, &error);
 	g_assert_no_error(error);
 	g_assert_true(ret);
 
@@ -349,6 +350,7 @@ fu_device_func(void)
 	fu_device_add_possible_plugin(device, "test");
 	fu_device_add_possible_plugin(device, "test");
 	possible_plugins = fu_device_get_possible_plugins(device);
+	g_assert_nonnull(possible_plugins);
 	g_assert_cmpint(possible_plugins->len, ==, 1);
 
 	fn = g_test_build_filename(G_TEST_DIST, "tests", "sys_vendor", NULL);
@@ -432,10 +434,12 @@ fu_device_instance_ids_func(void)
 	gboolean ret;
 	g_autoptr(FuContext) ctx = fu_context_new();
 	g_autoptr(FuDevice) device = fu_device_new(ctx);
+	g_autoptr(FuProgress) progress = fu_progress_new(G_STRLOC);
 	g_autoptr(GError) error = NULL;
 
 	/* do not save silo */
-	ret = fu_context_load_quirks(ctx, FU_QUIRKS_LOAD_FLAG_NO_CACHE, &error);
+	fu_context_add_flag(ctx, FU_CONTEXT_FLAG_NO_CACHE);
+	ret = fu_context_load(ctx, progress, FU_CONTEXT_LOAD_FLAG_NONE, &error);
 	g_assert_no_error(error);
 	g_assert_true(ret);
 
@@ -581,8 +585,8 @@ fu_device_custom_flags_func(void)
 	g_autofree gchar *tmp = NULL;
 	g_autoptr(FuDevice) device = fu_device_new(NULL);
 
-	fu_device_register_private_flag(device, "foo");
-	fu_device_register_private_flag(device, "bar");
+	fu_device_register_private_flag(FU_DEVICE_GET_CLASS(device), "foo");
+	fu_device_register_private_flag(FU_DEVICE_GET_CLASS(device), "bar");
 
 	fu_device_set_custom_flags(device, "foo");
 	g_assert_true(fu_device_has_private_flag(device, "foo"));
@@ -654,10 +658,12 @@ fu_device_children_func(void)
 	g_autoptr(FuContext) ctx = fu_context_new();
 	g_autoptr(FuDevice) child = fu_device_new(NULL);
 	g_autoptr(FuDevice) parent = fu_device_new(ctx);
+	g_autoptr(FuProgress) progress = fu_progress_new(G_STRLOC);
 	g_autoptr(GError) error = NULL;
 
 	/* do not save silo */
-	ret = fu_context_load_quirks(ctx, FU_QUIRKS_LOAD_FLAG_NO_CACHE, &error);
+	fu_context_add_flag(ctx, FU_CONTEXT_FLAG_NO_CACHE);
+	ret = fu_context_load(ctx, progress, FU_CONTEXT_LOAD_FLAG_NONE, &error);
 	g_assert_no_error(error);
 	g_assert_true(ret);
 
@@ -796,6 +802,7 @@ fu_device_incorporate_func(void)
 	g_autoptr(FuContext) ctx = fu_context_new();
 	g_autoptr(FuDevice) device = fu_device_new(ctx);
 	g_autoptr(FuDevice) donor = fu_device_new(ctx);
+	g_autoptr(FuProgress) progress = fu_progress_new(G_STRLOC);
 	g_autoptr(GError) error = NULL;
 
 	/* set up test harness */
@@ -803,7 +810,8 @@ fu_device_incorporate_func(void)
 	fu_context_set_path(ctx, FU_PATH_KIND_DATADIR_QUIRKS, testdatadir);
 
 	/* load quirks */
-	ret = fu_context_load_quirks(ctx, FU_QUIRKS_LOAD_FLAG_NO_CACHE, &error);
+	fu_context_add_flag(ctx, FU_CONTEXT_FLAG_NO_CACHE);
+	ret = fu_context_load(ctx, progress, FU_CONTEXT_LOAD_FLAG_NONE, &error);
 	g_assert_no_error(error);
 	g_assert_true(ret);
 
@@ -814,7 +822,7 @@ fu_device_incorporate_func(void)
 	fu_device_add_instance_str(donor, "VID", "0A5C");
 	fu_device_add_instance_u16(donor, "PID", 0x6412);
 	fu_device_add_instance_u32(donor, "BOARD_ID", 0x12345678);
-	fu_device_register_private_flag(donor, "self-test");
+	fu_device_register_private_flag(FU_DEVICE_GET_CLASS(donor), "self-test");
 	fu_device_add_private_flag(donor, "self-test");
 
 	/* match a quirk entry, and then clear to ensure incorporate uses the quirk instance ID */
@@ -984,6 +992,7 @@ fu_device_possible_plugin_func(void)
 
 	/* verify */
 	possible_plugins = fu_device_get_possible_plugins(device);
+	g_assert_nonnull(possible_plugins);
 	g_assert_cmpint(possible_plugins->len, ==, 1);
 	g_assert_cmpstr(g_ptr_array_index(possible_plugins, 0), ==, "abc");
 }

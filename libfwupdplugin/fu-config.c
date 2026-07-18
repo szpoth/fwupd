@@ -146,7 +146,8 @@ fu_config_load_bytes_replace(FuConfig *self, GBytes *blob, GError **error)
 			}
 		}
 		comment_group = g_key_file_get_comment(kf, groups[i], NULL, NULL);
-		if (comment_group != NULL && comment_group[0] != '\0') {
+		if (comment_group != NULL && comment_group[0] != '\0' &&
+		    g_key_file_has_group(priv->keyfile, groups[i])) {
 			if (!g_key_file_set_comment(priv->keyfile,
 						    groups[i],
 						    NULL,
@@ -324,9 +325,8 @@ fu_config_reload(FuConfig *self, FuConfigLoadFlags flags, GError **error)
 					    FWUPD_ERROR_PERMISSION_DENIED)) {
 				g_debug("ignoring config file %s: ", error_load->message);
 				continue;
-			} else if (g_error_matches(error_load,
-						   FWUPD_ERROR,
-						   FWUPD_ERROR_INVALID_FILE)) {
+			}
+			if (g_error_matches(error_load, FWUPD_ERROR, FWUPD_ERROR_INVALID_FILE)) {
 				g_debug("%s", error_load->message);
 				continue;
 			}
@@ -451,6 +451,10 @@ fu_config_set_value_internal(FuConfig *self,
 	g_return_if_fail(FU_IS_CONFIG(self));
 	g_return_if_fail(section != NULL);
 	g_return_if_fail(key != NULL);
+	if (value == NULL) {
+		g_key_file_remove_key(priv->keyfile, section, key, NULL);
+		return;
+	}
 	g_key_file_set_string(priv->keyfile, section, key, value);
 }
 

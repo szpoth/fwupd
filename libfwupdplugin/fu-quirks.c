@@ -20,6 +20,8 @@
 #include "fwupd-error.h"
 
 #include "fu-context-private.h"
+#include "fu-input-stream.h"
+#include "fu-memory-input-stream.h"
 #include "fu-path-store.h"
 #include "fu-path.h"
 #include "fu-quirks.h"
@@ -73,7 +75,6 @@ fu_quirks_finalize(GObject *obj);
 struct _FuQuirks {
 	GObject parent_instance;
 	FuContext *ctx;
-	FuQuirksLoadFlags load_flags;
 	GHashTable *possible_keys;
 	GPtrArray *invalid_keys;
 	XbSilo *silo;
@@ -277,7 +278,7 @@ fu_quirks_convert_quirk_to_xml_cb(XbBuilderSource *source,
 	bytes_xml = fu_quirks_convert_keyfile_to_xml(self, bytes, error);
 	if (bytes_xml == NULL)
 		return NULL;
-	return g_memory_input_stream_new_from_bytes(bytes_xml);
+	return G_INPUT_STREAM(fu_memory_input_stream_new_from_bytes(bytes_xml));
 }
 
 static gint
@@ -383,7 +384,7 @@ fu_quirks_check_silo(FuQuirks *self, GError **error)
 	}
 
 	/* load silo */
-	if (self->load_flags & FU_QUIRKS_LOAD_FLAG_NO_CACHE) {
+	if (fu_context_has_flag(self->ctx, FU_CONTEXT_FLAG_NO_CACHE)) {
 		g_autoptr(GFileIOStream) iostr = NULL;
 		file = g_file_new_tmp(NULL, &iostr, error);
 		if (file == NULL)
@@ -404,7 +405,7 @@ fu_quirks_check_silo(FuQuirks *self, GError **error)
 					     XB_SILO_PROFILE_FLAG_XPATH |
 						 XB_SILO_PROFILE_FLAG_DEBUG);
 	}
-	if (self->load_flags & FU_QUIRKS_LOAD_FLAG_READONLY_FS)
+	if (fu_context_has_flag(self->ctx, FU_CONTEXT_FLAG_READONLY_FS))
 		compile_flags |= XB_BUILDER_COMPILE_FLAG_IGNORE_GUID;
 	self->silo = xb_builder_ensure(builder, file, compile_flags, NULL, error);
 	if (self->silo == NULL)
@@ -482,7 +483,7 @@ fu_quirks_lookup_by_id(FuQuirks *self, const gchar *guid, const gchar *key)
 
 #ifdef HAVE_SQLITE
 	/* this is generated from usb.ids and other static sources */
-	if (self->db != NULL && (self->load_flags & FU_QUIRKS_LOAD_FLAG_NO_CACHE) == 0) {
+	if (self->db != NULL && !fu_context_has_flag(self->ctx, FU_CONTEXT_FLAG_NO_CACHE)) {
 		g_autoptr(sqlite3_stmt) stmt = NULL;
 		if (sqlite3_prepare_v2(self->db,
 				       "SELECT key, value FROM quirks WHERE guid = ?1 "
@@ -563,7 +564,7 @@ fu_quirks_lookup_by_id_iter(FuQuirks *self,
 
 #ifdef HAVE_SQLITE
 	/* this is generated from usb.ids and other static sources */
-	if (self->db != NULL && (self->load_flags & FU_QUIRKS_LOAD_FLAG_NO_CACHE) == 0) {
+	if (self->db != NULL && !fu_context_has_flag(self->ctx, FU_CONTEXT_FLAG_NO_CACHE)) {
 		g_autoptr(sqlite3_stmt) stmt = NULL;
 		if (key == NULL) {
 			if (sqlite3_prepare_v2(self->db,
@@ -845,7 +846,7 @@ fu_quirks_db_sqlite3_exec(FuQuirks *self, const gchar *sql, GError **error)
 }
 
 static gboolean
-fu_quirks_db_load(FuQuirks *self, FuQuirksLoadFlags load_flags, GError **error)
+fu_quirks_db_load(FuQuirks *self, GError **error)
 {
 	g_autoptr(sqlite3_stmt) stmt_insert = NULL;
 	g_autoptr(sqlite3_stmt) stmt_query = NULL;
@@ -859,7 +860,7 @@ fu_quirks_db_load(FuQuirks *self, FuQuirksLoadFlags load_flags, GError **error)
 	};
 
 	/* nothing to do */
-	if (load_flags & FU_QUIRKS_LOAD_FLAG_NO_CACHE)
+	if (fu_context_has_flag(self->ctx, FU_CONTEXT_FLAG_NO_CACHE))
 		return TRUE;
 
 	/* create tables and indexes */
@@ -954,7 +955,7 @@ fu_quirks_db_load(FuQuirks *self, FuQuirksLoadFlags load_flags, GError **error)
 		g_autofree gchar *fn = NULL;
 		g_autoptr(FuQuirksDbHelper) helper = g_new0(FuQuirksDbHelper, 1);
 		g_autoptr(GFile) file = NULL;
-		g_autoptr(GInputStream) stream = NULL;
+		g_autoptr(FuInputStream) stream = NULL;
 
 		fn = fu_context_build_filename(self->ctx,
 					       NULL,
@@ -971,7 +972,7 @@ fu_quirks_db_load(FuQuirks *self, FuQuirksLoadFlags load_flags, GError **error)
 			continue;
 		}
 		g_debug("indexing vendor IDs from %s", fn);
-		stream = G_INPUT_STREAM(g_file_read(file, NULL, error));
+		stream = fu_input_stream_from_path(fn, error);
 		if (stream == NULL)
 			return FALSE;
 		helper->self = self;
@@ -1008,7 +1009,6 @@ fu_quirks_db_load(FuQuirks *self, FuQuirksLoadFlags load_flags, GError **error)
 /**
  * fu_quirks_load: (skip)
  * @self: a #FuQuirks
- * @load_flags: load flags
  * @error: (nullable): optional return location for an error
  *
  * Loads the various files that define the hardware quirks used in plugins.
@@ -1018,17 +1018,16 @@ fu_quirks_db_load(FuQuirks *self, FuQuirksLoadFlags load_flags, GError **error)
  * Since: 1.0.1
  **/
 gboolean
-fu_quirks_load(FuQuirks *self, FuQuirksLoadFlags load_flags, GError **error)
+fu_quirks_load(FuQuirks *self, GError **error)
 {
 	g_return_val_if_fail(FU_IS_QUIRKS(self), FALSE);
 	g_return_val_if_fail(error == NULL || *error == NULL, FALSE);
 
 	self->loaded = TRUE;
-	self->load_flags = load_flags;
 	self->verbose = g_getenv("FWUPD_XMLB_VERBOSE") != NULL;
 
 #ifdef HAVE_SQLITE
-	if (self->db == NULL && (load_flags & FU_QUIRKS_LOAD_FLAG_NO_CACHE) == 0) {
+	if (self->db == NULL && !fu_context_has_flag(self->ctx, FU_CONTEXT_FLAG_NO_CACHE)) {
 		g_autofree gchar *quirksdb = NULL;
 
 		quirksdb = fu_context_build_filename(self->ctx,
@@ -1050,7 +1049,7 @@ fu_quirks_load(FuQuirks *self, FuQuirksLoadFlags load_flags, GError **error)
 				    sqlite3_errmsg(self->db));
 			return FALSE;
 		}
-		if (!fu_quirks_db_load(self, load_flags, error))
+		if (!fu_quirks_db_load(self, error))
 			return FALSE;
 	}
 #endif
@@ -1132,6 +1131,7 @@ fu_quirks_init(FuQuirks *self)
 	fu_quirks_add_possible_key(self, FU_QUIRKS_PRIORITY);
 	fu_quirks_add_possible_key(self, FU_QUIRKS_PROTOCOL);
 	fu_quirks_add_possible_key(self, FU_QUIRKS_PROXY_GUID);
+	fu_quirks_add_possible_key(self, FU_QUIRKS_APPSTREAM_ID);
 	fu_quirks_add_possible_key(self, FU_QUIRKS_BATTERY_THRESHOLD);
 	fu_quirks_add_possible_key(self, FU_QUIRKS_REMOVE_DELAY);
 	fu_quirks_add_possible_key(self, FU_QUIRKS_SUMMARY);

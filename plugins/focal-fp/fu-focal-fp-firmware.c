@@ -19,8 +19,6 @@ G_DEFINE_TYPE(FuFocalFpFirmware, fu_focal_fp_firmware, FU_TYPE_FIRMWARE)
 /* firmware block update */
 #define FOCAL_NAME_START_ADDR_WRDS 0x011E
 
-const guint8 focal_fp_signature[] = {0xFF};
-
 guint32
 fu_focal_fp_firmware_get_checksum(FuFocalFpFirmware *self)
 {
@@ -54,7 +52,7 @@ fu_focal_fp_firmware_compute_checksum_cb(const guint8 *buf,
 
 static gboolean
 fu_focal_fp_firmware_parse(FuFirmware *firmware,
-			   GInputStream *stream,
+			   FuInputStream *stream,
 			   FuFirmwareParseFlags flags,
 			   GError **error)
 {
@@ -92,7 +90,6 @@ fu_focal_fp_firmware_parse(FuFirmware *firmware,
 static void
 fu_focal_fp_firmware_init(FuFocalFpFirmware *self)
 {
-	fu_firmware_set_size_max(FU_FIRMWARE(self), 16 * FU_MB);
 }
 
 static void
@@ -101,4 +98,5 @@ fu_focal_fp_firmware_class_init(FuFocalFpFirmwareClass *klass)
 	FuFirmwareClass *firmware_class = FU_FIRMWARE_CLASS(klass);
 	firmware_class->parse = fu_focal_fp_firmware_parse;
 	firmware_class->export = fu_focal_fp_firmware_export;
+	fu_firmware_set_size_max(firmware_class, 16 * FU_MB);
 }

@@ -19,7 +19,7 @@
 struct _FuMsgpackItem {
 	GObject parent_instance;
 	FuMsgpackItemKind kind;
-	GInputStream *stream;
+	FuInputStream *stream;
 	union {
 		gint64 i64;
 		gdouble f64;
@@ -272,7 +272,7 @@ fu_msgpack_item_new_binary(GByteArray *buf)
 
 /**
  * fu_msgpack_item_new_binary_stream:
- * @stream: (not nullable): a #GInputStream
+ * @stream: (not nullable): a #FuInputStream
  *
  * Creates a new msgpack item.
  *
@@ -281,10 +281,10 @@ fu_msgpack_item_new_binary(GByteArray *buf)
  * Since: 2.0.0
  **/
 FuMsgpackItem *
-fu_msgpack_item_new_binary_stream(GInputStream *stream)
+fu_msgpack_item_new_binary_stream(FuInputStream *stream)
 {
 	g_autoptr(FuMsgpackItem) self = g_object_new(FU_TYPE_MSGPACK_ITEM, NULL);
-	g_return_val_if_fail(G_IS_INPUT_STREAM(stream), NULL);
+	g_return_val_if_fail(FU_IS_INPUT_STREAM(stream), NULL);
 	self->kind = FU_MSGPACK_ITEM_KIND_BINARY;
 	self->stream = g_object_ref(stream);
 	return g_steal_pointer(&self);
@@ -481,7 +481,7 @@ fu_msgpack_item_append_binary_stream_chunk_cb(const guint8 *buf,
 }
 
 static gboolean
-fu_msgpack_item_append_binary_stream(GByteArray *buf, GInputStream *stream, GError **error)
+fu_msgpack_item_append_binary_stream(GByteArray *buf, FuInputStream *stream, GError **error)
 {
 	gsize streamsz = 0;
 	if (!fu_input_stream_size(stream, &streamsz, error))
@@ -590,6 +590,24 @@ fu_msgpack_item_read_binary(GByteArray *buf, gsize offset, gsize n, GError **err
 	return g_steal_pointer(&tmp);
 }
 
+static gchar *
+fu_msgpack_item_read_string(GByteArray *buf, gsize offset, gsize n, GError **error)
+{
+	g_autofree gchar *tmp = NULL;
+
+	if (!fu_memchk_read(buf->len, offset, n, error))
+		return NULL;
+	tmp = g_strndup((const gchar *)buf->data + offset, n);
+	if (!g_utf8_validate_len(tmp, n, NULL)) {
+		g_set_error_literal(error,
+				    FWUPD_ERROR,
+				    FWUPD_ERROR_INVALID_DATA,
+				    "invalid UTF-8 string");
+		return NULL;
+	}
+	return g_steal_pointer(&tmp);
+}
+
 FuMsgpackItem *
 fu_msgpack_item_parse(GByteArray *buf, gsize *offset, GError **error)
 {
@@ -682,7 +700,7 @@ fu_msgpack_item_parse(GByteArray *buf, gsize *offset, GError **error)
 	/* string */
 	if (cmd >= FU_MSGPACK_CMD_FIXSTR && cmd <= FU_MSGPACK_CMD_FIXSTR_END) {
 		gsize n = cmd & 0b00011111;
-		tmp_string = fu_memstrsafe(buf->data, buf->len, *offset, n, error);
+		tmp_string = fu_msgpack_item_read_string(buf, *offset, n, error);
 		if (tmp_string == NULL)
 			return NULL;
 		if (!fu_size_checked_inc(offset, n, error))
@@ -693,7 +711,7 @@ fu_msgpack_item_parse(GByteArray *buf, gsize *offset, GError **error)
 		guint8 n = 0;
 		if (!fu_memread_uint8_safe(buf->data, buf->len, *offset, &n, error))
 			return NULL;
-		tmp_string = fu_memstrsafe(buf->data, buf->len, (*offset) + sizeof(n), n, error);
+		tmp_string = fu_msgpack_item_read_string(buf, (*offset) + sizeof(n), n, error);
 		if (tmp_string == NULL)
 			return NULL;
 		if (!fu_size_checked_inc(offset, sizeof(n) + n, error))
@@ -704,7 +722,7 @@ fu_msgpack_item_parse(GByteArray *buf, gsize *offset, GError **error)
 		guint16 n = 0;
 		if (!fu_memread_uint16_safe(buf->data, buf->len, *offset, &n, G_BIG_ENDIAN, error))
 			return NULL;
-		tmp_string = fu_memstrsafe(buf->data, buf->len, (*offset) + sizeof(n), n, error);
+		tmp_string = fu_msgpack_item_read_string(buf, (*offset) + sizeof(n), n, error);
 		if (tmp_string == NULL)
 			return NULL;
 		if (!fu_size_checked_inc(offset, sizeof(n) + n, error))
@@ -715,7 +733,7 @@ fu_msgpack_item_parse(GByteArray *buf, gsize *offset, GError **error)
 		guint32 n = 0;
 		if (!fu_memread_uint32_safe(buf->data, buf->len, *offset, &n, G_BIG_ENDIAN, error))
 			return NULL;
-		tmp_string = fu_memstrsafe(buf->data, buf->len, (*offset) + sizeof(n), n, error);
+		tmp_string = fu_msgpack_item_read_string(buf, (*offset) + sizeof(n), n, error);
 		if (tmp_string == NULL)
 			return NULL;
 		if (!fu_size_checked_inc(offset, sizeof(n) + n, error))

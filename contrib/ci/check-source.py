@@ -13,7 +13,9 @@ import glob
 import sys
 import os
 import argparse
-from typing import List, Optional
+import multiprocessing
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Tuple
 from ctokenizer import Tokenizer, Node, NodeHint, Token, TokenHint
 
 
@@ -43,33 +45,29 @@ def _value_relaxed(data: str) -> str:
     return data
 
 
+@dataclass
 class SourceFailure:
-    def __init__(
-        self, fn=None, linecnt=None, message=None, nocheck=None, expected=False
-    ) -> None:
-        self.fn: Optional[str] = fn
-        self.linecnt: Optional[int] = linecnt
-        self.message: Optional[str] = message
-        self.nocheck: Optional[str] = nocheck
-        self.expected: bool = expected
+    fn: Optional[str] = None
+    linecnt: Optional[int] = None
+    message: Optional[str] = None
+    nocheck: Optional[str] = None
+    expected: bool = False
 
 
+@dataclass
 class Checker:
-
-    def __init__(self, verbose: bool = False) -> None:
-        self.verbose: bool = verbose
-        self.failures: List[SourceFailure] = []
-        self._current_fn: Optional[str] = None
-        self._current_nocheck: Optional[str] = None
-        self._gtype_parents: dict[str, str] = {}
-        self._klass_funcs: list[str] = []
-        self._expected_failure_prefixes: list[str] = []
+    verbose: bool = False
+    failures: List[SourceFailure] = field(default_factory=list)
+    _current_fn: Optional[str] = field(default=None, init=False)
+    _current_nocheck: Optional[str] = field(default=None, init=False)
+    _gtype_parents: Dict[str, str] = field(default_factory=dict)
+    _klass_funcs: List[str] = field(default_factory=list, init=False)
+    _expected_failure_prefixes: List[str] = field(default_factory=list, init=False)
 
     def add_expected_failure(self, message_prefix: str) -> None:
         self._expected_failure_prefixes.append(message_prefix)
 
     def _should_process_node(self, node: Node) -> bool:
-
         if self._current_nocheck:
             if node.tokens_pre.count_fuzzy([f"~/* {self._current_nocheck} */"]) > 0:
                 return False
@@ -77,8 +75,7 @@ class Checker:
                 return False
         return True
 
-    def add_failure(self, message=None, linecnt: Optional[int] = None) -> None:
-
+    def add_failure(self, message, linecnt: Optional[int] = None) -> None:
         # we were expecting this
         expected: bool = False
         for message_prefix in self._expected_failure_prefixes:
@@ -104,6 +101,8 @@ class Checker:
         return False
 
     def _test_function_names_prefix_private(self, func_name: str, token: Token) -> None:
+        if func_name.startswith("__"):
+            return
         valid_prefixes = ["_fwupd_", "_fu_", "_g_", "_xb_"]
         for prefix in valid_prefixes:
             if func_name.startswith(prefix):
@@ -429,7 +428,6 @@ class Checker:
                 )
 
     def _test_function_names_prefix(self, node: Node) -> None:
-
         if node.depth != 0:
             return
 
@@ -529,7 +527,6 @@ class Checker:
         )
 
     def _test_struct(self, node: Node) -> None:
-
         if node.depth != 0:
             return
 
@@ -572,7 +569,6 @@ class Checker:
         )
 
     def _test_magic_numbers_buffer(self, node: Node) -> None:
-
         # skip tests
         if self._current_fn:
             basename = os.path.basename(self._current_fn)
@@ -590,7 +586,6 @@ class Checker:
         )
 
     def _test_static_vars(self, node: Node) -> None:
-
         if node.depth != 0:
             return
 
@@ -606,7 +601,6 @@ class Checker:
         )
 
     def _test_rustgen_bitshifts(self, node: Node) -> None:
-
         if node.hint == NodeHint.ENUM:
             return
         idx = node.tokens.find_fuzzy(["]", "<", "<", "16"])
@@ -618,7 +612,6 @@ class Checker:
             )
 
     def _test_rustgen_vars(self, node: Node) -> None:
-
         idx = node.tokens.find_fuzzy(["g_autoptr", "(", "~FuStruct*", ")", "~*", "="])
         if idx == -1:
             return
@@ -647,7 +640,6 @@ class Checker:
             )
 
     def _test_debug_newlines(self, node: Node) -> None:
-
         for func in ["g_info", "g_debug", "g_message"]:
             idx: int = 0
             while True:
@@ -660,7 +652,6 @@ class Checker:
                 )
 
     def _test_debug_fullstops(self, node: Node) -> None:
-
         for func in ["g_error", "g_info", "g_debug", "g_message"]:
             idx: int = 0
             while True:
@@ -673,7 +664,6 @@ class Checker:
                 )
 
     def _test_debug_sentence_case(self, node: Node) -> None:
-
         for func in ["g_error", "g_info", "g_debug", "g_message"]:
             idx: int = 0
             while True:
@@ -693,7 +683,7 @@ class Checker:
         if idx != -1:
             token = node.tokens[idx]
             self.add_failure(
-                f"use C style comments, not C++, e.g. /* this */",
+                "use C style comments, not C++, e.g. /* this */",
                 linecnt=token.linecnt,
             )
 
@@ -702,12 +692,12 @@ class Checker:
         for token in node.tokens_pre + node.tokens:
             if token.data.find("/***") != -1:
                 self.add_failure(
-                    f"do not use boxed comment lines, just use /* comment */",
+                    "do not use boxed comment lines, just use /* comment */",
                     linecnt=token.linecnt,
                 )
             if token.data.find("/**@brief") != -1:
                 self.add_failure(
-                    f"do not use doxygen comment lines, just use /* comment */",
+                    "do not use doxygen comment lines, just use /* comment */",
                     linecnt=token.linecnt,
                 )
 
@@ -728,7 +718,7 @@ class Checker:
                 and first_word[1:].islower()
             ):
                 self.add_failure(
-                    f"single line comments should not use sentence case",
+                    "single line comments should not use sentence case",
                     linecnt=token.linecnt,
                 )
 
@@ -739,16 +729,16 @@ class Checker:
         if idx != -1:
             token = node.tokens_pre[idx]
             self.add_failure(
-                f"do not compare a boolean to TRUE",
+                "do not compare a boolean to TRUE",
                 linecnt=token.linecnt,
             )
 
     def _test_blocked_goto(self, node: Node) -> None:
         idx = node.tokens.find_fuzzy(["goto"])
         if idx != -1:
-            token = node.tokens_pre[idx]
+            token = node.tokens[idx]
             self.add_failure(
-                f"do not use goto, refactor into a new block",
+                "do not use goto, refactor into a new block",
                 linecnt=token.linecnt,
             )
 
@@ -758,7 +748,6 @@ class Checker:
         idx1 = node.tokens.find_fuzzy(["fu_device_get_name", "(", "~*", ")"])
         idx2 = node.tokens.find_fuzzy(["fu_device_get_id", "(", "~*", ")"])
         if idx1 != -1 and idx2 != -1:
-
             # check this isn't an assert
             if node.tokens[idx1 - 2].data == "g_assert_cmpstr":
                 return
@@ -802,7 +791,6 @@ class Checker:
                 )
 
     def _test_gobject_finalize(self, node: Node) -> None:
-
         if node.tokens_pre.endswith_fuzzy(
             ["void", "~*_finalize", "(", "GObject", "*", "~*", ")"]
         ):
@@ -816,7 +804,6 @@ class Checker:
                 )
 
     def _test_gobject_constructed(self, node: Node) -> None:
-
         if node.tokens_pre.endswith_fuzzy(
             ["void", "~*_constructed", "(", "GObject", "*", "~*", ")"]
         ):
@@ -830,14 +817,25 @@ class Checker:
                 )
 
     def _test_blocked_funcs(self, node: Node) -> None:
-
         for token, msg in {
             "g_error": "Use GError instead",
             "g_ascii_strtoull": "Use fu_strtoull() instead",
             "g_ascii_strtoll": "Use fu_strtoll() instead",
+            "g_find_program_in_path": "Use fu_path_store_find_program() instead",
             "g_strerror": "Use fwupd_strerror() instead",
             "gnutls_malloc": "Use gnutls_calloc() instead",
-            "g_random_int_range": "Use a predicatable token instead",
+            "g_base64_encode": "Use fu_base64_encode() instead",
+            "g_spawn_command_line_sync": "Do not call out to external tools",
+            "g_spawn_sync": "Do not call out to external tools",
+            "g_variant_get_uint64": "Use fwupd_variant_get_uint64() instead",
+            "g_variant_get_uint32": "Use fwupd_variant_get_uint32() instead",
+            "g_variant_get_string": "Use fwupd_variant_get_string() instead",
+            "g_variant_get_boolean": "Use fwupd_variant_get_boolean() instead",
+            "g_variant_get_strv": "Use fwupd_variant_get_strv() instead",
+            "g_variant_get_double": "Use fwupd_variant_get_double() instead",
+            "g_variant_get_int32": "Use fwupd_variant_get_int32() instead",
+            "g_ptr_array_copy": "Use fu_ptr_array_copy() instead",
+            "g_random_int_range": "Use fu_common_get_random() or a predictable token instead",
             "g_assert": "Use g_set_error() or g_return_val_if_fail() instead",
             "HIDIOCSFEATURE": "Use fu_hidraw_device_set_feature() instead",
             "HIDIOCGFEATURE": "Use fu_hidraw_device_get_feature() instead",
@@ -853,6 +851,22 @@ class Checker:
                 self.add_failure(
                     f"contains blocked token {token.data}: {msg}", linecnt=token.linecnt
                 )
+        # only enforce FuInputStream/FuMemoryInputStream outside of libfwupd
+        if not self._current_fn or not self._current_fn.startswith("libfwupd/"):
+            for token, msg in {
+                "~g_memory_input_stream_new*": "Use fu_memory_input_stream_new*() instead",
+                "g_file_read": "Use fu_file_input_stream_from_file() instead",
+                "~g_file_input_stream_*": "Use fu_file_input_stream_*() instead",
+                "g_zlib_compressor_new": "Use fu_compressor_stream_new_compress() instead",
+                "g_zlib_decompressor_new": "Use fu_compressor_stream_new_decompress() instead",
+            }.items():
+                idx = node.tokens.find_fuzzy([token, "("])
+                if idx != -1:
+                    token = node.tokens[idx]
+                    self.add_failure(
+                        f"contains blocked token {token.data}: {msg}",
+                        linecnt=token.linecnt,
+                    )
 
         idx = node.tokens.find_fuzzy(["|=", "~1*", "<", "<"])
         if idx != -1:
@@ -874,7 +888,6 @@ class Checker:
             self.add_failure("use rustgen instead", linecnt=token.linecnt)
 
     def _test_blocked_tokens(self, node: Node) -> None:
-
         for search, msg in {
             "__FUNCTION__": "Use G_STRFUNC instead",
             "__VA_ARGS__": "Use native functions instead",
@@ -889,8 +902,21 @@ class Checker:
                         linecnt=token.linecnt,
                     )
 
-    def _test_magic_numbers_defined(self, nodes: list[Node]) -> None:
+        # only enforce FuInputStream/FuMemoryInputStream outside of libfwupd
+        if not self._current_fn or not self._current_fn.startswith("libfwupd/"):
+            for search, msg in {
+                "GInputStream": "Use FuInputStream instead",
+                "GMemoryInputStream": "Use FuMemoryInputStream instead",
+                "GFileInputStream": "Use FuFileInputStream instead",
+            }.items():
+                for token in node.tokens:
+                    if token.data == search:
+                        self.add_failure(
+                            f"contains blocked token {token.data}: {msg}",
+                            linecnt=token.linecnt,
+                        )
 
+    def _test_magic_numbers_defined(self, nodes: List[Node]) -> None:
         cnt: int = 0
         limit: int = 15
         linecnt: int = 0
@@ -912,8 +938,7 @@ class Checker:
                 linecnt=linecnt,
             )
 
-    def _test_magic_numbers_inline(self, nodes: list[Node]) -> None:
-
+    def _test_magic_numbers_inline(self, nodes: List[Node]) -> None:
         cnt: int = 0
         limit: int = 80
         linecnt: int = 0
@@ -937,8 +962,7 @@ class Checker:
                 linecnt=linecnt,
             )
 
-    def _test_gerror_false_returns(self, nodes: list[Node]) -> None:
-
+    def _test_gerror_false_returns(self, nodes: List[Node]) -> None:
         for node in nodes:
             if node.depth == 0:
                 continue
@@ -957,8 +981,7 @@ class Checker:
                     )
                     break
 
-    def _test_gerror_not_set(self, nodes: list[Node]) -> None:
-
+    def _test_gerror_not_set(self, nodes: List[Node]) -> None:
         limit: int = 10
         for node in nodes:
             if node.depth == 0:
@@ -971,7 +994,7 @@ class Checker:
                 if self.verbose:
                     print(f"GError required @{linecnt}")
 
-                found_linecnt: list[int] = []
+                found_linecnt: List[int] = []
 
                 # set error inner
                 idx_found = node.tokens.find_fuzzy(
@@ -1036,8 +1059,7 @@ class Checker:
             "dereferences GError; use error_local instead", linecnt=token.linecnt
         )
 
-    def _test_switch(self, nodes: list[Node]) -> None:
-
+    def _test_switch(self, nodes: List[Node]) -> None:
         limit: int = 2
         cnt: int = 0
         for node in nodes:
@@ -1054,8 +1076,7 @@ class Checker:
                     )
                     break
 
-    def _test_null_false_returns(self, nodes: list[Node]) -> None:
-
+    def _test_null_false_returns(self, nodes: List[Node]) -> None:
         # allowed values from g_return_val_if_fail()
         types_rvif = {
             "*": ["NULL"],
@@ -1175,7 +1196,6 @@ class Checker:
             )
 
     def _test_function_length(self, node: Node) -> None:
-
         if node.depth != 0:
             return
         limit: int = 400
@@ -1185,8 +1205,7 @@ class Checker:
                 linecnt=node.linecnt,
             )
 
-    def _test_firmware_convert_version(self, nodes: list[Node]) -> None:
-
+    def _test_firmware_convert_version(self, nodes: List[Node]) -> None:
         # contains fu_firmware_set_version_raw()
         _set_version_raw: bool = False
         for node in nodes:
@@ -1212,8 +1231,7 @@ class Checker:
                     linecnt=token.linecnt,
                 )
 
-    def _test_device_convert_version(self, nodes: list[Node]) -> None:
-
+    def _test_device_convert_version(self, nodes: List[Node]) -> None:
         if self._current_fn and os.path.basename(self._current_fn) in [
             "fu-engine-test.c",
         ]:
@@ -1245,7 +1263,6 @@ class Checker:
                 )
 
     def _test_small_conditionals_with_braces_node(self, node: Node) -> None:
-
         # has previous conditional
         idx = node.tokens_pre.find_fuzzy(["else", "if", "("])
         if idx != -1:
@@ -1283,8 +1300,7 @@ class Checker:
                 linecnt=token.linecnt,
             )
 
-    def _test_small_conditionals_with_braces(self, nodes: list[Node]) -> None:
-
+    def _test_small_conditionals_with_braces(self, nodes: List[Node]) -> None:
         # we need to parse the nodes in order
         for idx, node in enumerate(nodes):
             next_node_depth: int = 0
@@ -1309,7 +1325,6 @@ class Checker:
             self._test_small_conditionals_with_braces_node(node)
 
     def _test_nesting_depth(self, node: Node) -> None:
-
         limit: int = 5
         if node.depth >= limit:
             self.add_failure(
@@ -1317,7 +1332,6 @@ class Checker:
             )
 
     def _test_strsafe_offset(self, node: Node) -> None:
-
         idx = node.tokens.find_fuzzy(
             [
                 "fu_strsafe@FUNCTION",
@@ -1369,7 +1383,6 @@ class Checker:
             )
 
     def _test_memread(self, node: Node) -> None:
-
         limit: int = 7
         cnt = node.tokens.count_fuzzy(["~fu_memread_uint*"])
         if cnt >= limit:
@@ -1384,8 +1397,7 @@ class Checker:
                 linecnt=node.linecnt,
             )
 
-    def _test_gobject_parents(self, nodes: list[Node]) -> None:
-
+    def _test_gobject_parents(self, nodes: List[Node]) -> None:
         gtype: str = ""
         gtypeparent: str = ""
         for node in nodes:
@@ -1421,7 +1433,7 @@ class Checker:
                 gtype = node.tokens_pre[idx + 2].data
                 if self.verbose:
                     print("GTYPE", gtype, self._gtype_parents)
-                if not gtype in self._gtype_parents:
+                if gtype not in self._gtype_parents:
                     continue
                 gtypeparent_found: str = node.tokens_pre[idx + 6].data
                 gtype_snake = _camel_to_snake(self._gtype_parents[gtype]).split(
@@ -1436,8 +1448,7 @@ class Checker:
                         linecnt=node.linecnt,
                     )
 
-    def _test_nodes(self, nodes: list[Node]) -> None:
-
+    def _test_nodes(self, nodes: List[Node]) -> None:
         # preroll
         self._klass_funcs.clear()
         for node in nodes:
@@ -1447,7 +1458,6 @@ class Checker:
 
         # tests we can do node by node
         for node in nodes:
-
             # test for missing ->finalize()
             self._current_nocheck = "nocheck:finalize"
             if self._should_process_node(node):
@@ -1586,9 +1596,9 @@ class Checker:
             except UnicodeDecodeError as e:
                 print(f"failed to read {fn}: {e}")
         if data.find("Copyright") == -1:
-            self.add_failure(f"does not have copyright assigned")
-        if data.find("Copyright") == -1:
-            self.add_failure(f"does not have a SPDX-License-Identifier")
+            self.add_failure("does not have copyright assigned")
+        if data.find("SPDX-License-Identifier") == -1:
+            self.add_failure("does not have a SPDX-License-Identifier")
         tokenizer = Tokenizer(data)
         nodes = tokenizer.nodes
         if self.verbose:
@@ -1596,10 +1606,43 @@ class Checker:
         self._test_nodes(nodes)
 
 
-def test_files(fns_optional: list[str], verbose: bool = False) -> int:
-    # test all C and H files
+def _build_gtype_parents(fns: List[str]) -> Dict[str, str]:
+    """Pre-scan header files to build the GType parent map."""
+    gtype_parents: Dict[str, str] = {}
+    for fn in fns:
+        if not fn.endswith(".h"):
+            continue
+        with open(fn, "rb") as f:
+            try:
+                data = f.read().decode()
+            except UnicodeDecodeError as e:
+                print(f"failed to read {fn}: {e}", file=sys.stderr)
+                continue
+        tokenizer = Tokenizer(data)
+        for node in tokenizer.nodes:
+            if node.depth != 0:
+                continue
+            idx = node.tokens_pre.find_fuzzy(["~G_DECLARE_*_TYPE", "("])
+            if idx != -1:
+                gtype = node.tokens_pre[idx + 2].data
+                gtypeparent = node.tokens_pre[idx + 10].data
+                gtype_parents[gtype] = gtypeparent
+    return gtype_parents
 
-    checker = Checker(verbose=verbose)
+
+def _check_file(
+    args: Tuple[str, Dict[str, str], bool],
+) -> List[SourceFailure]:
+    """Check a single file -- top-level function for multiprocessing."""
+    fn, gtype_parents, verbose = args
+    print(f"checking {fn}…", file=sys.stderr)
+    checker = Checker(verbose=verbose, _gtype_parents=gtype_parents)
+    checker.test_file(fn)
+    return checker.failures
+
+
+def test_files(fns_optional: List[str], verbose: bool = False) -> int:
+    # test all C and H files
 
     # use any file specified in argv, falling back to scanning the entire tree
     fns: List[str] = []
@@ -1618,14 +1661,30 @@ def test_files(fns_optional: list[str], verbose: bool = False) -> int:
         fns.extend(glob.glob("libfwupdplugin/*.[c|h]"))
         fns.extend(glob.glob("plugins/*/*.[c|h]"))
         fns.extend(glob.glob("src/*.[c|h]"))
-    for fn in sorted(fns, reverse=True):
-        if os.path.basename(fn) == "check-source.py":
-            continue
-        print(f"checking {fn}…", file=sys.stderr)
-        checker.test_file(fn)
+    fns = sorted(fns, reverse=True)
+    fns = [fn for fn in fns if os.path.basename(fn) != "check-source.py"]
+
+    # pre-scan .h files to build the GType parent map
+    gtype_parents = _build_gtype_parents(fns)
+
+    # check files in parallel (fall back to serial for verbose or small batches)
+    failures: List[SourceFailure] = []
+    if verbose or len(fns) < 4:
+        checker = Checker(verbose=verbose, _gtype_parents=gtype_parents)
+        for fn in fns:
+            print(f"checking {fn}…", file=sys.stderr)
+            checker.test_file(fn)
+        failures = checker.failures
+    else:
+        work = [(fn, gtype_parents, False) for fn in fns]
+        nprocs = min(os.cpu_count() or 1, len(fns))
+        with multiprocessing.Pool(processes=nprocs) as pool:
+            for file_failures in pool.imap_unordered(_check_file, work):
+                failures.extend(file_failures)
 
     # show issues
-    for failure in checker.failures:
+    failures.sort(key=lambda f: (f.fn or "", f.linecnt or 0))
+    for failure in failures:
         line: str = ""
         if failure.fn:
             line += failure.fn
@@ -1635,13 +1694,12 @@ def test_files(fns_optional: list[str], verbose: bool = False) -> int:
         if failure.nocheck:
             line += f" -- use a {failure.nocheck} comment to ignore"
         print(line)
-    if checker.failures:
-        print(f"{len(checker.failures)} failures!")
-    return 1 if checker.failures else 0
+    if failures:
+        print(f"{len(failures)} failures!")
+    return 1 if failures else 0
 
 
 def unit_test(fn: str, verbose: bool = False) -> int:
-
     # load test file with any expected failures
     rc: int = 0
     checker = Checker(verbose=verbose)
@@ -1679,7 +1737,6 @@ def unit_test(fn: str, verbose: bool = False) -> int:
 
 
 if __name__ == "__main__":
-
     parser = argparse.ArgumentParser(description="Check source files")
     parser.add_argument("--test", type=str, help="Run self tests")
     parser.add_argument("--verbose", action="store_true", help="Run in verbose mode")

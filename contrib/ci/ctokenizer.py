@@ -7,7 +7,7 @@
 # pylint: disable=missing-module-docstring,missing-class-docstring,
 # pylint: disable=missing-function-docstring,too-few-public-methods,consider-using-enumerate
 
-from typing import Optional
+from typing import Optional, List
 from enum import Enum
 from fnmatch import fnmatch
 import sys
@@ -46,7 +46,6 @@ def _check_int(s: str) -> bool:
 class Token:
 
     def __init__(self, data: str, linecnt: int = 0, hint: Optional[TokenHint] = None):
-
         self.linecnt: int = linecnt
         self.linecnt_end: int = linecnt
         self.data: str = data
@@ -66,7 +65,6 @@ class Token:
                 self.hint = TokenHint.INTEGER
 
     def __repr__(self) -> str:
-
         tmp = [f"linecnt={self.linecnt}"]
         if self.linecnt_end != self.linecnt:
             tmp.append(f"linecnt_end={self.linecnt_end}")
@@ -87,7 +85,7 @@ def _token_fuzzy_match(token: Token, data: str) -> bool:
     """
 
     # hint
-    query: list[str] = data.split("@")
+    query: List[str] = data.split("@")
     try:
         if token.hint != TokenHint.value_of(query[1]):
             return False
@@ -112,12 +110,10 @@ def _token_fuzzy_match(token: Token, data: str) -> bool:
 class TokenList(list):
 
     def __init__(self, tokens: Optional[list[Token]] = None):
-
         for token in tokens or []:
             self.append(token)
 
     def append(self, token: Token) -> None:
-
         # autohint
         if not token.hint and token.data != ";":
             if len(self) >= 1 and self[-1].data == "#define":
@@ -142,7 +138,7 @@ class TokenList(list):
 
     def find_fuzzy(
         self,
-        data_fuzzy: list[str],
+        data_fuzzy: List[str],
         offset: Optional[int] = None,
         reverse: bool = False,
         skip_comments: bool = False,
@@ -170,7 +166,7 @@ class TokenList(list):
                 return pos
         return -1
 
-    def endswith_fuzzy(self, data_fuzzy: list[str]) -> bool:
+    def endswith_fuzzy(self, data_fuzzy: List[str]) -> bool:
         """
         Look for a fuzzy token sequence at the end of the list.
         Returns False if not found.
@@ -184,7 +180,7 @@ class TokenList(list):
                 return False
         return True
 
-    def count_fuzzy(self, data_fuzzy: list[str]) -> int:
+    def count_fuzzy(self, data_fuzzy: List[str]) -> int:
         """
         Return the number of fuzzy matches matching all tokens.
         """
@@ -222,7 +218,6 @@ class Node:
         self.hint: Optional[NodeHint] = None
 
     def __repr__(self) -> str:
-
         tmp = [f"depth={self.depth}", f"linecnt={self.linecnt}"]
         if self.linecnt_end != self.linecnt:
             tmp.append(f"linecnt_end={self.linecnt_end}")
@@ -238,14 +233,13 @@ class Node:
 class Tokenizer:
     def __init__(self, data: str):
         self.tokens: TokenList = TokenList()
-        self._nodes: list[Node] = []
+        self._nodes: List[Node] = []
         self._acc: str = ""
         self._linecnt: int = 1
         if data:
             self._parse(data)
 
     def _add_token(self, token: Token) -> None:
-
         # merge into previous token
         if self.tokens:
             token_prev: Token = self.tokens[-1]
@@ -274,7 +268,6 @@ class Tokenizer:
         self.tokens.append(token)
 
     def dump_acc(self, hint: Optional[TokenHint] = None) -> None:
-
         stripped = self._acc.strip()
         if stripped:
             if fnmatch(stripped, "G_G*_FORMAT"):
@@ -283,7 +276,6 @@ class Tokenizer:
         self._acc = ""
 
     def _parse(self, data: str):
-
         is_quote_double: bool = False
         is_quote_single: bool = False
         is_comment_mode: bool = False
@@ -371,7 +363,6 @@ class Tokenizer:
         self.dump_acc()
 
     def _add_node(self, node: Node):
-
         # auto-hint node
         if not node.hint:
             try:
@@ -392,10 +383,9 @@ class Tokenizer:
         self._nodes.append(node)
 
     def _ensure_nodes(self) -> None:
-
         tokens_acc: TokenList = TokenList()
         depth: int = 0
-        stack: list[Node] = []
+        stack: List[Node] = []
         node_parent: Optional[Node] = None
 
         for token in self.tokens:
@@ -452,8 +442,7 @@ class Tokenizer:
             raise ValueError("has unequal nesting")
 
     @property
-    def nodes(self) -> list[Node]:
-
+    def nodes(self) -> List[Node]:
         if not self._nodes:
             self._ensure_nodes()
         return self._nodes

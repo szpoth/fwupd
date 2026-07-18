@@ -188,7 +188,7 @@ fu_io_channel_write_stream_cb(const guint8 *buf, gsize bufsz, gpointer user_data
 /**
  * fu_io_channel_write_stream:
  * @self: a #FuIOChannel
- * @stream: #GInputStream to write
+ * @stream: #FuInputStream to write
  * @timeout_ms: timeout in ms
  * @flags: channel flags, e.g. %FU_IO_CHANNEL_FLAG_SINGLE_SHOT
  * @error: (nullable): optional return location for an error
@@ -201,7 +201,7 @@ fu_io_channel_write_stream_cb(const guint8 *buf, gsize bufsz, gpointer user_data
  **/
 gboolean
 fu_io_channel_write_stream(FuIOChannel *self,
-			   GInputStream *stream,
+			   FuInputStream *stream,
 			   guint timeout_ms,
 			   FuIoChannelFlags flags,
 			   GError **error)
@@ -210,7 +210,7 @@ fu_io_channel_write_stream(FuIOChannel *self,
 					       .timeout_ms = timeout_ms,
 					       .flags = flags};
 	g_return_val_if_fail(FU_IS_IO_CHANNEL(self), FALSE);
-	g_return_val_if_fail(G_IS_INPUT_STREAM(stream), FALSE);
+	g_return_val_if_fail(FU_IS_INPUT_STREAM(stream), FALSE);
 	g_return_val_if_fail(error == NULL || *error == NULL, FALSE);
 	return fu_input_stream_chunkify(stream, fu_io_channel_write_stream_cb, &helper, error);
 }
@@ -289,7 +289,7 @@ fu_io_channel_write_raw(FuIOChannel *self,
 				    FWUPD_ERROR,
 				    FWUPD_ERROR_WRITE,
 				    "failed to write: "
-				    "wrote %" G_GSSIZE_FORMAT " of %" G_GSIZE_FORMAT ": %s",
+				    "wrote %" G_GSSIZE_FORMAT " of %zu: %s",
 				    wrote,
 				    datasz,
 				    fwupd_strerror(errno));
@@ -338,7 +338,7 @@ fu_io_channel_write_raw(FuIOChannel *self,
 				g_set_error(error,
 					    FWUPD_ERROR,
 					    FWUPD_ERROR_WRITE,
-					    "failed to write %" G_GSIZE_FORMAT " bytes to %i: %s",
+					    "failed to write %zu bytes to %i: %s",
 					    datasz,
 					    self->fd,
 					    fwupd_strerror(errno));
@@ -565,7 +565,7 @@ fu_io_channel_read_raw(FuIOChannel *self,
 	if (buf != NULL)
 		memcpy(buf, tmp->data, MIN(tmp->len, bufsz)); /* nocheck:blocked */
 	if (bytes_read != NULL)
-		*bytes_read = tmp->len;
+		*bytes_read = MIN(tmp->len, bufsz);
 	return TRUE;
 }
 
@@ -625,7 +625,7 @@ fu_io_channel_unix_new(gint fd)
 FuIOChannel *
 fu_io_channel_new_file(const gchar *filename, FuIoChannelOpenFlags open_flags, GError **error)
 {
-	gint fd;
+	g_autofd gint fd = -1;
 	int flags = 0;
 
 	g_return_val_if_fail(filename != NULL, NULL);
@@ -662,7 +662,7 @@ fu_io_channel_new_file(const gchar *filename, FuIoChannelOpenFlags open_flags, G
 		fwupd_error_convert(error);
 		return NULL;
 	}
-	return fu_io_channel_unix_new(fd);
+	return fu_io_channel_unix_new(g_steal_fd(&fd));
 }
 
 /**
@@ -680,7 +680,7 @@ FuIOChannel *
 fu_io_channel_virtual_new(const gchar *name, GError **error)
 {
 #ifdef HAVE_MEMFD_CREATE
-	gint fd;
+	g_autofd gint fd = -1;
 
 	g_return_val_if_fail(name != NULL, NULL);
 	g_return_val_if_fail(error == NULL || *error == NULL, NULL);
@@ -700,7 +700,7 @@ fu_io_channel_virtual_new(const gchar *name, GError **error)
 		fwupd_error_convert(error);
 		return NULL;
 	}
-	return fu_io_channel_unix_new(fd);
+	return fu_io_channel_unix_new(g_steal_fd(&fd));
 #else
 	g_set_error_literal(error, FWUPD_ERROR, FWUPD_ERROR_NOT_SUPPORTED, "memfd not supported");
 	return NULL;

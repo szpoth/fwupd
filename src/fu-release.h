@@ -9,7 +9,6 @@
 #include <fwupdplugin.h>
 
 #include "fu-cabinet.h"
-#include "fu-engine-config.h"
 #include "fu-engine-request.h"
 
 #define FU_TYPE_RELEASE (fu_release_get_type())
@@ -54,10 +53,10 @@ FuDevice *
 fu_release_get_device(FuRelease *self) G_GNUC_NON_NULL(1);
 FwupdRemote *
 fu_release_get_remote(FuRelease *self) G_GNUC_NON_NULL(1);
-GInputStream *
+FuInputStream *
 fu_release_get_stream(FuRelease *self) G_GNUC_NON_NULL(1);
 void
-fu_release_set_stream(FuRelease *self, GInputStream *stream) G_GNUC_NON_NULL(1, 2);
+fu_release_set_stream(FuRelease *self, FuInputStream *stream) G_GNUC_NON_NULL(1, 2);
 FuEngineRequest *
 fu_release_get_request(FuRelease *self) G_GNUC_NON_NULL(1);
 GPtrArray *
@@ -78,7 +77,7 @@ fu_release_set_device(FuRelease *self, FuDevice *device) G_GNUC_NON_NULL(1);
 void
 fu_release_set_remote(FuRelease *self, FwupdRemote *remote) G_GNUC_NON_NULL(1);
 void
-fu_release_set_config(FuRelease *self, FuEngineConfig *config) G_GNUC_NON_NULL(1);
+fu_release_set_config(FuRelease *self, FuConfig *config) G_GNUC_NON_NULL(1);
 void
 fu_release_set_firmware_basename(FuRelease *self, const gchar *firmware_basename)
     G_GNUC_NON_NULL(1);

@@ -11,9 +11,11 @@
 #include "fu-byte-array.h"
 #include "fu-bytes.h"
 #include "fu-common.h"
+#include "fu-compressor-stream.h"
 #include "fu-coswid-firmware.h"
 #include "fu-input-stream.h"
 #include "fu-lzma-common.h"
+#include "fu-memory-input-stream.h"
 #include "fu-partial-input-stream.h"
 #include "fu-uswid-firmware.h"
 #include "fu-uswid-struct.h"
@@ -35,7 +37,7 @@ typedef struct {
 G_DEFINE_TYPE_WITH_PRIVATE(FuUswidFirmware, fu_uswid_firmware, FU_TYPE_FIRMWARE)
 #define GET_PRIVATE(o) (fu_uswid_firmware_get_instance_private(o))
 
-#define FU_USWID_FIRMARE_MINIMUM_HDRVER 1
+#define FU_USWID_FIRMWARE_MINIMUM_HDRVER 1
 
 static void
 fu_uswid_firmware_export(FuFirmware *firmware, FuFirmwareExportFlags flags, XbBuilderNode *bn)
@@ -53,7 +55,10 @@ fu_uswid_firmware_export(FuFirmware *firmware, FuFirmwareExportFlags flags, XbBu
 }
 
 static gboolean
-fu_uswid_firmware_validate(FuFirmware *firmware, GInputStream *stream, gsize offset, GError **error)
+fu_uswid_firmware_validate(FuFirmware *firmware,
+			   FuInputStream *stream,
+			   gsize offset,
+			   GError **error)
 {
 	return fu_struct_uswid_validate_stream(stream, offset, error);
 }
@@ -77,13 +82,14 @@ fu_uswid_firmware_format_to_gtype(FuUswidPayloadFormat format, GError **error)
 
 static gboolean
 fu_uswid_firmware_parse(FuFirmware *firmware,
-			GInputStream *stream,
+			FuInputStream *stream,
 			FuFirmwareParseFlags flags,
 			GError **error)
 {
 	FuUswidFirmware *self = FU_USWID_FIRMWARE(firmware);
 	FuUswidFirmwarePrivate *priv = GET_PRIVATE(self);
 	GType img_gtype;
+	gsize payloadsz_max;
 	guint16 hdrsz;
 	guint32 payloadsz;
 	g_autoptr(FuStructUswid) st = NULL;
@@ -96,7 +102,7 @@ fu_uswid_firmware_parse(FuFirmware *firmware,
 
 	/* hdrver */
 	priv->hdrver = fu_struct_uswid_get_hdrver(st);
-	if (priv->hdrver < FU_USWID_FIRMARE_MINIMUM_HDRVER) {
+	if (priv->hdrver < FU_USWID_FIRMWARE_MINIMUM_HDRVER) {
 		g_set_error_literal(error,
 				    FWUPD_ERROR,
 				    FWUPD_ERROR_NOT_SUPPORTED,
@@ -142,12 +148,13 @@ fu_uswid_firmware_parse(FuFirmware *firmware,
 		img_gtype = FU_TYPE_COSWID_FIRMWARE;
 	}
 
+	/* limit inflated size to prevent decompression bombs */
+	payloadsz_max = MIN((gsize)payloadsz * 64, 32 * FU_MB);
+
 	/* zlib stream */
 	if (priv->compression == FU_USWID_PAYLOAD_COMPRESSION_ZLIB) {
-		g_autoptr(GConverter) conv = NULL;
-		g_autoptr(GInputStream) istream1 = NULL;
-		g_autoptr(GInputStream) istream2 = NULL;
-		conv = G_CONVERTER(g_zlib_decompressor_new(G_ZLIB_COMPRESSOR_FORMAT_ZLIB));
+		g_autoptr(FuInputStream) istream1 = NULL;
+		g_autoptr(FuInputStream) istream2 = NULL;
 		istream1 = fu_partial_input_stream_new(stream, hdrsz, payloadsz, error);
 		if (istream1 == NULL) {
 			g_prefix_error_literal(error, "failed to cut uSWID payload: ");
@@ -155,9 +162,11 @@ fu_uswid_firmware_parse(FuFirmware *firmware,
 		}
 		if (!g_seekable_seek(G_SEEKABLE(istream1), 0, G_SEEK_SET, NULL, error))
 			return FALSE;
-		istream2 = g_converter_input_stream_new(istream1, conv);
-		g_filter_input_stream_set_close_base_stream(G_FILTER_INPUT_STREAM(istream2), FALSE);
-		payload = fu_input_stream_read_bytes(istream2, 0, G_MAXSIZE, NULL, error);
+		istream2 =
+		    fu_compressor_stream_new_decompress(istream1, FU_COMPRESSOR_FORMAT_ZLIB, error);
+		if (istream2 == NULL)
+			return FALSE;
+		payload = fu_input_stream_read_bytes(istream2, 0, payloadsz_max + 1, NULL, error);
 		if (payload == NULL)
 			return FALSE;
 	} else if (priv->compression == FU_USWID_PAYLOAD_COMPRESSION_LZMA) {
@@ -165,7 +174,7 @@ fu_uswid_firmware_parse(FuFirmware *firmware,
 		payload_tmp = fu_input_stream_read_bytes(stream, hdrsz, payloadsz, NULL, error);
 		if (payload_tmp == NULL)
 			return FALSE;
-		payload = fu_lzma_decompress_bytes(payload_tmp, 16 * FU_MB, error);
+		payload = fu_lzma_decompress_bytes(payload_tmp, payloadsz_max + 1, error);
 		if (payload == NULL)
 			return FALSE;
 	} else if (priv->compression == FU_USWID_PAYLOAD_COMPRESSION_NONE) {
@@ -183,6 +192,15 @@ fu_uswid_firmware_parse(FuFirmware *firmware,
 
 	/* payload */
 	payloadsz = g_bytes_get_size(payload);
+	if (payloadsz > payloadsz_max) {
+		g_set_error(error,
+			    FWUPD_ERROR,
+			    FWUPD_ERROR_NOT_SUPPORTED,
+			    "inflated size 0x%x larger than allowed 0x%x",
+			    payloadsz,
+			    (guint)payloadsz_max);
+		return FALSE;
+	}
 	for (gsize offset_tmp = 0; offset_tmp < payloadsz;) {
 		g_autoptr(FuFirmware) img = g_object_new(img_gtype, NULL);
 		g_autoptr(GBytes) img_blob = NULL;
@@ -249,13 +267,14 @@ fu_uswid_firmware_write(FuFirmware *firmware, GError **error)
 
 	/* compression format */
 	if (priv->compression == FU_USWID_PAYLOAD_COMPRESSION_ZLIB) {
-		g_autoptr(GConverter) conv = NULL;
-		g_autoptr(GInputStream) istream1 = NULL;
-		g_autoptr(GInputStream) istream2 = NULL;
+		g_autoptr(FuInputStream) istream1 = NULL;
+		g_autoptr(FuInputStream) istream2 = NULL;
 
-		conv = G_CONVERTER(g_zlib_compressor_new(G_ZLIB_COMPRESSOR_FORMAT_ZLIB, -1));
-		istream1 = g_memory_input_stream_new_from_data(payload->data, payload->len, NULL);
-		istream2 = g_converter_input_stream_new(istream1, conv);
+		istream1 = fu_memory_input_stream_new_from_data(payload->data, payload->len, NULL);
+		istream2 =
+		    fu_compressor_stream_new_compress(istream1, FU_COMPRESSOR_FORMAT_ZLIB, error);
+		if (istream2 == NULL)
+			return NULL;
 		payload_blob = fu_input_stream_read_bytes(istream2, 0, G_MAXSIZE, NULL, error);
 		if (payload_blob == NULL)
 			return NULL;
@@ -344,27 +363,27 @@ static void
 fu_uswid_firmware_init(FuUswidFirmware *self)
 {
 	FuUswidFirmwarePrivate *priv = GET_PRIVATE(self);
-	priv->hdrver = FU_USWID_FIRMARE_MINIMUM_HDRVER;
+	priv->hdrver = FU_USWID_FIRMWARE_MINIMUM_HDRVER;
 	priv->compression = FU_USWID_PAYLOAD_COMPRESSION_NONE;
 	priv->format = FU_USWID_PAYLOAD_FORMAT_COSWID;
 	fu_firmware_add_flag(FU_FIRMWARE(self), FU_FIRMWARE_FLAG_HAS_STORED_SIZE);
 	fu_firmware_add_flag(FU_FIRMWARE(self), FU_FIRMWARE_FLAG_ALWAYS_SEARCH);
-	fu_firmware_set_images_max(FU_FIRMWARE(self), 2000);
-	fu_firmware_set_size_max(FU_FIRMWARE(self), 16 * FU_MB);
-	fu_firmware_add_image_gtype(FU_FIRMWARE(self), FU_TYPE_COSWID_FIRMWARE);
-	fu_firmware_add_image_gtype(FU_FIRMWARE(self), FU_TYPE_FIRMWARE);
 }
 
 static void
 fu_uswid_firmware_class_init(FuUswidFirmwareClass *klass)
 {
 	FuFirmwareClass *firmware_class = FU_FIRMWARE_CLASS(klass);
+	fu_firmware_add_image_gtype(firmware_class, FU_TYPE_COSWID_FIRMWARE);
+	fu_firmware_add_image_gtype(firmware_class, FU_TYPE_FIRMWARE);
 	firmware_class->validate = fu_uswid_firmware_validate;
 	firmware_class->parse = fu_uswid_firmware_parse;
 	firmware_class->write = fu_uswid_firmware_write;
 	firmware_class->build = fu_uswid_firmware_build;
 	firmware_class->export = fu_uswid_firmware_export;
 	firmware_class->add_magic = fu_uswid_firmware_add_magic;
+	fu_firmware_set_size_max(firmware_class, 16 * FU_MB);
+	fu_firmware_set_images_max(firmware_class, 2000);
 }
 
 /**

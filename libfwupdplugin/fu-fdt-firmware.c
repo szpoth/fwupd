@@ -39,34 +39,6 @@ G_DEFINE_TYPE_WITH_PRIVATE(FuFdtFirmware, fu_fdt_firmware, FU_TYPE_FIRMWARE)
 #define FDT_LAST_COMP_VERSION 2
 #define FDT_DEPTH_MAX	      128
 
-static GString *
-fu_fdt_firmware_string_new_safe(const guint8 *buf, gsize bufsz, gsize offset, GError **error)
-{
-	g_autoptr(GString) str = g_string_new(NULL);
-
-	/* validate offset is within buffer bounds */
-	if (offset >= bufsz) {
-		g_set_error(error,
-			    FWUPD_ERROR,
-			    FWUPD_ERROR_INVALID_DATA,
-			    "string offset 0x%x exceeds buffer size 0x%x",
-			    (guint)offset,
-			    (guint)bufsz);
-		return NULL;
-	}
-
-	for (gsize i = offset; i < bufsz; i++) {
-		if (buf[i] == '\0')
-			return g_steal_pointer(&str);
-		g_string_append_c(str, (gchar)buf[i]);
-	}
-	g_set_error_literal(error,
-			    FWUPD_ERROR,
-			    FWUPD_ERROR_INVALID_DATA,
-			    "buffer not NULL terminated");
-	return NULL;
-}
-
 static void
 fu_fdt_firmware_export(FuFirmware *firmware, FuFirmwareExportFlags flags, XbBuilderNode *bn)
 {
@@ -213,7 +185,7 @@ fu_fdt_firmware_parse_dt_struct(FuFdtFirmware *self, GBytes *fw, GByteArray *str
 				return FALSE;
 			}
 
-			str = fu_fdt_firmware_string_new_safe(buf, bufsz, offset, error);
+			str = fu_memread_string_safe(buf, bufsz, offset, error);
 			if (str == NULL)
 				return FALSE;
 			if (!fu_size_checked_inc(&offset, str->len + 1, error))
@@ -274,10 +246,8 @@ fu_fdt_firmware_parse_dt_struct(FuFdtFirmware *self, GBytes *fw, GByteArray *str
 			}
 
 			/* add property */
-			str = fu_fdt_firmware_string_new_safe(strtab->data,
-							      strtab->len,
-							      prop_nameoff,
-							      error);
+			str =
+			    fu_memread_string_safe(strtab->data, strtab->len, prop_nameoff, error);
 			if (str == NULL) {
 				g_prefix_error(error, "invalid strtab offset 0x%x: ", prop_nameoff);
 				return FALSE;
@@ -295,7 +265,7 @@ fu_fdt_firmware_parse_dt_struct(FuFdtFirmware *self, GBytes *fw, GByteArray *str
 		g_set_error(error,
 			    FWUPD_ERROR,
 			    FWUPD_ERROR_INVALID_DATA,
-			    "invalid token 0x%x @0%x",
+			    "invalid token 0x%x @0x%x",
 			    token,
 			    (guint)offset);
 		return FALSE;
@@ -313,7 +283,7 @@ fu_fdt_firmware_parse_dt_struct(FuFdtFirmware *self, GBytes *fw, GByteArray *str
 
 static gboolean
 fu_fdt_firmware_parse_mem_rsvmap(FuFdtFirmware *self,
-				 GInputStream *stream,
+				 FuInputStream *stream,
 				 gsize offset,
 				 GError **error)
 {
@@ -349,14 +319,14 @@ fu_fdt_firmware_parse_mem_rsvmap(FuFdtFirmware *self,
 }
 
 static gboolean
-fu_fdt_firmware_validate(FuFirmware *firmware, GInputStream *stream, gsize offset, GError **error)
+fu_fdt_firmware_validate(FuFirmware *firmware, FuInputStream *stream, gsize offset, GError **error)
 {
 	return fu_struct_fdt_validate_stream(stream, offset, error);
 }
 
 static gboolean
 fu_fdt_firmware_parse(FuFirmware *firmware,
-		      GInputStream *stream,
+		      FuInputStream *stream,
 		      FuFirmwareParseFlags flags,
 		      GError **error)
 {
@@ -610,15 +580,15 @@ fu_fdt_firmware_build(FuFirmware *firmware, XbNode *n, GError **error)
 static void
 fu_fdt_firmware_init(FuFdtFirmware *self)
 {
-	fu_firmware_add_image_gtype(FU_FIRMWARE(self), FU_TYPE_FDT_IMAGE);
 	fu_firmware_add_flag(FU_FIRMWARE(self), FU_FIRMWARE_FLAG_HAS_VID_PID);
-	fu_firmware_set_size_max(FU_FIRMWARE(self), 1 * FU_GB);
 }
 
 static void
 fu_fdt_firmware_class_init(FuFdtFirmwareClass *klass)
 {
 	FuFirmwareClass *firmware_class = FU_FIRMWARE_CLASS(klass);
+	fu_firmware_add_image_gtype(firmware_class, FU_TYPE_FDT_IMAGE);
+	fu_firmware_set_size_max(firmware_class, 1 * FU_GB);
 	firmware_class->validate = fu_fdt_firmware_validate;
 	firmware_class->export = fu_fdt_firmware_export;
 	firmware_class->parse = fu_fdt_firmware_parse;

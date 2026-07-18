@@ -23,11 +23,11 @@ fu_acpi_ivrs_plugin_add_security_attrs(FuPlugin *plugin, FuSecurityAttrs *attrs)
 	g_autofree gchar *fn = NULL;
 	g_autoptr(FuAcpiIvrs) ivrs = fu_acpi_ivrs_new();
 	g_autoptr(FwupdSecurityAttr) attr = NULL;
-	g_autoptr(GInputStream) stream = NULL;
+	g_autoptr(FuInputStream) stream = NULL;
 	g_autoptr(GError) error_local = NULL;
 
 	/* only AMD */
-	if (fu_cpu_get_vendor() != FU_CPU_VENDOR_AMD)
+	if (fu_context_get_cpu_vendor(ctx) != FU_CPU_VENDOR_AMD)
 		return;
 
 	/* create attr */

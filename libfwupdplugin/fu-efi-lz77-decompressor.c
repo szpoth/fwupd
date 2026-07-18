@@ -52,16 +52,16 @@ G_DEFINE_TYPE(FuEfiLz77Decompressor, fu_efi_lz77_decompressor, FU_TYPE_FIRMWARE)
 #endif
 
 typedef struct {
-	GInputStream *stream; /* no-ref */
-	GByteArray *dst;      /* no-ref */
+	FuInputStream *stream; /* no-ref */
+	GByteArray *dst;       /* no-ref */
 
 	guint16 bit_count;
 	guint32 bit_buf;
 	guint32 sub_bit_buf;
 	guint16 block_size;
 
-	guint16 left[2 * NC - 1];
-	guint16 right[2 * NC - 1];
+	guint16 left[(2 * NC) - 1];
+	guint16 right[(2 * NC) - 1];
 	guint8 c_len[NC];
 	guint8 pt_len[NPT];
 	guint16 c_table[4096];
@@ -96,7 +96,7 @@ fu_efi_lz77_decompressor_read_source_bits(FuEfiLz77DecompressHelper *helper,
 		helper->bit_buf |= (guint32)(((guint64)helper->sub_bit_buf) << number_of_bits);
 
 		/* get 1 byte into sub_bit_buf */
-		rc = g_input_stream_read(helper->stream,
+		rc = g_input_stream_read(G_INPUT_STREAM(helper->stream),
 					 &sub_bit_buf,
 					 sizeof(sub_bit_buf),
 					 NULL,
@@ -234,12 +234,12 @@ fu_efi_lz77_decompressor_make_huffman_table(FuEfiLz77DecompressHelper *helper,
 			index = (guint16)(len - mapping_table_bits);
 
 			while (index != 0) {
-				if (*pointer == 0 && avail_symbols < (2 * NC - 1)) {
+				if (*pointer == 0 && avail_symbols < ((2 * NC) - 1)) {
 					helper->right[avail_symbols] = helper->left[avail_symbols] =
 					    0;
 					*pointer = avail_symbols++;
 				}
-				if (*pointer < (2 * NC - 1)) {
+				if (*pointer < ((2 * NC) - 1)) {
 					if ((index3 & mask) != 0)
 						pointer = &helper->right[*pointer];
 					else
@@ -318,7 +318,7 @@ fu_efi_lz77_decompressor_read_pt_len(FuEfiLz77DecompressHelper *helper,
 			return FALSE;
 		fu_efi_lz77_decompressor_memset16(&helper->pt_table[0],
 						  sizeof(helper->pt_table),
-						  (guint16)char_c);
+						  char_c);
 		memset(helper->pt_len, 0, number_of_symbols);
 		return TRUE;
 	}
@@ -586,7 +586,7 @@ fu_efi_lz77_decompressor_internal(FuEfiLz77DecompressHelper *helper,
 
 			/* write bytes_remaining of bytes into dst_buf */
 			bytes_remaining--;
-			while ((gint16)(bytes_remaining) >= 0) {
+			while ((gint16)bytes_remaining >= 0) {
 				if (dst_offset >= helper->dst->len) {
 					g_set_error_literal(error,
 							    FWUPD_ERROR,
@@ -613,7 +613,7 @@ fu_efi_lz77_decompressor_internal(FuEfiLz77DecompressHelper *helper,
 
 static gboolean
 fu_efi_lz77_decompressor_parse(FuFirmware *firmware,
-			       GInputStream *stream,
+			       FuInputStream *stream,
 			       FuFirmwareParseFlags flags,
 			       GError **error)
 {
@@ -706,7 +706,6 @@ static void
 fu_efi_lz77_decompressor_init(FuEfiLz77Decompressor *self)
 {
 	fu_firmware_add_flag(FU_FIRMWARE(self), FU_FIRMWARE_FLAG_HAS_STORED_SIZE);
-	fu_firmware_set_size_max(FU_FIRMWARE(self), 64 * FU_MB);
 }
 
 static void
@@ -714,6 +713,7 @@ fu_efi_lz77_decompressor_class_init(FuEfiLz77DecompressorClass *klass)
 {
 	FuFirmwareClass *firmware_class = FU_FIRMWARE_CLASS(klass);
 	firmware_class->parse = fu_efi_lz77_decompressor_parse;
+	fu_firmware_set_size_max(firmware_class, 64 * FU_MB);
 }
 
 /**

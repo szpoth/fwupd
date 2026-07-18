@@ -222,7 +222,7 @@ fu_goodixtp_brlb_device_wait_erase_cb(FuDevice *device, gpointer user_data, GErr
 		return FALSE;
 	if (!fu_goodixtp_brlb_device_hid_read(self, 0x14000, recvBuf, 5, error))
 		return FALSE;
-	if (memcmp(hidbuf, recvBuf, 5)) {
+	if (memcmp(hidbuf, recvBuf, 5) != 0) {
 		g_set_error_literal(error, FWUPD_ERROR, FWUPD_ERROR_READ, "sram not ready");
 		return FALSE;
 	}
@@ -416,7 +416,7 @@ fu_goodixtp_brlb_device_setup(FuDevice *device, GError **error)
 
 static FuFirmware *
 fu_goodixtp_brlb_device_prepare_firmware(FuDevice *device,
-					 GInputStream *stream,
+					 FuInputStream *stream,
 					 FuProgress *progress,
 					 FuFirmwareParseFlags flags,
 					 GError **error)
@@ -439,7 +439,7 @@ fu_goodixtp_brlb_device_write_image(FuGoodixtpBrlbDevice *self,
 				    GError **error)
 {
 	g_autoptr(FuChunkArray) chunks = NULL;
-	g_autoptr(GInputStream) stream = NULL;
+	g_autoptr(FuInputStream) stream = NULL;
 
 	stream = fu_firmware_get_stream(img, error);
 	if (stream == NULL)

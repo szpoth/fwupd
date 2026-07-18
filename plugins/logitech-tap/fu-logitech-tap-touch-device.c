@@ -53,14 +53,10 @@ fu_logitech_tap_touch_device_get_feature_cb(FuDevice *device, gpointer user_data
 
 	ret = fu_udev_device_pread(FU_UDEV_DEVICE(self),
 				   0x0,
-				   (guint8 *)outbuffer->data,
+				   outbuffer->data,
 				   outbuffer->len,
 				   &error_local);
-	if (!fu_memread_uint8_safe((guint8 *)outbuffer->data,
-				   outbuffer->len,
-				   0x00U,
-				   &report_id,
-				   error)) {
+	if (!fu_memread_uint8_safe(outbuffer->data, outbuffer->len, 0x00U, &report_id, error)) {
 		g_prefix_error_literal(error, "failed to read report id: ");
 		return FALSE;
 	}
@@ -581,7 +577,7 @@ fu_logitech_tap_touch_device_write_blocks(FuLogitechTapTouchDevice *self,
 {
 	guint16 device_checksum = 0;
 	g_autoptr(FuChunkArray) chunks = NULL;
-	g_autoptr(GInputStream) stream = NULL;
+	g_autoptr(FuInputStream) stream = NULL;
 
 	stream = fu_firmware_get_stream(img, error);
 	if (stream == NULL)

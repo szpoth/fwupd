@@ -39,8 +39,6 @@ struct _FuDbusDaemon {
 	FuClientList *client_list;
 	guint32 clients_inhibit_id;
 	FuPolkitAuthority *authority;
-	FwupdStatus status; /* last emitted */
-	gdouble percentage; /* last emitted */
 	guint owner_id;
 	GPtrArray *system_inhibits;
 };
@@ -49,6 +47,7 @@ G_DEFINE_TYPE(FuDbusDaemon, fu_dbus_daemon, FU_TYPE_DAEMON)
 
 #define FU_DBUS_DAEMON_SYSTEM_INHIBIT_MAX_TOTAL	     100
 #define FU_DBUS_DAEMON_SYSTEM_INHIBIT_MAX_PER_SENDER 10
+#define FU_DBUS_DAEMON_SET_HINTS_MAX		     32
 
 static void
 fu_dbus_daemon_engine_changed_cb(FuEngine *engine, FuDbusDaemon *self)
@@ -172,21 +171,9 @@ fu_dbus_daemon_emit_property_changed(FuDbusDaemon *self,
 }
 
 static void
-fu_dbus_daemon_set_status(FuDbusDaemon *self, FwupdStatus status)
-{
-	/* sanity check */
-	if (self->status == status)
-		return;
-	self->status = status;
-
-	g_debug("emitting PropertyChanged('Status'='%s')", fwupd_status_to_string(status));
-	fu_dbus_daemon_emit_property_changed(self, "Status", g_variant_new_uint32(status));
-}
-
-static void
 fu_dbus_daemon_engine_status_changed_cb(FuEngine *engine, FwupdStatus status, FuDbusDaemon *self)
 {
-	fu_dbus_daemon_set_status(self, status);
+	fu_daemon_set_status(FU_DAEMON(self), status);
 
 	/* engine has gone idle */
 	if (status == FWUPD_STATUS_SHUTDOWN)
@@ -264,8 +251,9 @@ fu_dbus_daemon_device_array_to_variant(FuDbusDaemon *self,
 				       GError **error)
 {
 	FuEngine *engine = fu_daemon_get_engine(FU_DAEMON(self));
+	FuContext *ctx = fu_engine_get_context(engine);
 	FwupdCodecFlags flags = fu_engine_request_get_converter_flags(request);
-	if (fu_engine_config_get_show_device_private(fu_engine_get_config(engine)))
+	if (fu_context_get_config_bool(ctx, "ShowDevicePrivate"))
 		flags |= FWUPD_CODEC_FLAG_TRUSTED;
 	return fwupd_codec_array_to_variant(devices, flags);
 }
@@ -281,7 +269,7 @@ typedef struct {
 	GPtrArray *checksums;
 	GPtrArray *errors;
 	guint64 flags;
-	GInputStream *stream;
+	FuInputStream *stream;
 	FuDbusDaemon *self;
 	gchar *device_id;
 	gchar *remote_id;
@@ -298,7 +286,7 @@ static void
 fu_dbus_daemon_auth_helper_free(FuMainAuthHelper *helper)
 {
 	/* always return to IDLE even in event of an auth error */
-	fu_dbus_daemon_set_status(helper->self, FWUPD_STATUS_IDLE);
+	fu_daemon_set_status(FU_DAEMON(helper->self), FWUPD_STATUS_IDLE);
 
 	if (helper->cabinet != NULL)
 		g_object_unref(helper->cabinet);
@@ -556,19 +544,7 @@ fu_dbus_daemon_progress_percentage_changed_cb(FuProgress *progress,
 					      gdouble percentage,
 					      FuDbusDaemon *self)
 {
-	gboolean notify = fwupd_percentage_delta_notify(self->percentage, percentage);
-	self->percentage = percentage;
-	if (notify) {
-		g_debug("emitting PropertyChanged('Percentage'='%.1f%%')", percentage);
-		fu_dbus_daemon_emit_property_changed(
-		    self,
-		    "Percentage",
-		    g_variant_new_uint32(fwupd_percentage_is_valid(percentage) ? (guint32)percentage
-									       : 0));
-		fu_dbus_daemon_emit_property_changed(self,
-						     "PercentageFull",
-						     g_variant_new_double(percentage));
-	}
+	fu_daemon_set_percentage(FU_DAEMON(self), percentage);
 }
 
 static void
@@ -576,7 +552,7 @@ fu_dbus_daemon_progress_status_changed_cb(FuProgress *progress,
 					  FwupdStatus status,
 					  FuDbusDaemon *self)
 {
-	fu_dbus_daemon_set_status(self, status);
+	fu_daemon_set_status(FU_DAEMON(self), status);
 }
 
 static void
@@ -738,7 +714,7 @@ fu_dbus_daemon_authorize_install_queue(FuMainAuthHelper *helper_ref)
 	gboolean ret;
 	FuEngine *engine = fu_daemon_get_engine(FU_DAEMON(helper->self));
 
-	/* still more things to to authenticate */
+	/* still more things to authenticate */
 	if (helper->action_ids->len > 0) {
 		g_autofree gchar *action_id = g_strdup(g_ptr_array_index(helper->action_ids, 0));
 		g_autofree gchar *sender = g_strdup(fu_client_get_sender(helper->client));
@@ -896,6 +872,7 @@ fu_dbus_daemon_install_with_helper_device(FuMainAuthHelper *helper,
 	/* make a second pass */
 	for (guint i = 0; i < releases->len; i++) {
 		FuRelease *release_tmp = g_ptr_array_index(releases, i);
+		const gchar *action_id;
 		if (!fu_engine_requirements_check(engine,
 						  release_tmp,
 						  helper->flags,
@@ -913,11 +890,11 @@ fu_dbus_daemon_install_with_helper_device(FuMainAuthHelper *helper,
 		}
 
 		/* get the action IDs for the valid device */
-		if (!fu_device_has_flag(device, FWUPD_DEVICE_FLAG_EMULATED)) {
-			const gchar *action_id = fu_release_get_action_id(release_tmp);
-			if (!g_ptr_array_find(helper->action_ids, action_id, NULL))
-				g_ptr_array_add(helper->action_ids, g_strdup(action_id));
-		}
+		action_id = fu_device_has_flag(device, FWUPD_DEVICE_FLAG_EMULATED)
+				? "org.freedesktop.fwupd.device-emulate"
+				: fu_release_get_action_id(release_tmp);
+		if (!g_ptr_array_find(helper->action_ids, action_id, NULL))
+			g_ptr_array_add(helper->action_ids, g_strdup(action_id));
 		g_ptr_array_add(helper->releases, g_object_ref(release_tmp));
 	}
 
@@ -1002,7 +979,7 @@ fu_dbus_daemon_install_with_helper(FuMainAuthHelper *helper_ref, GError **error)
 	}
 
 	/* authenticate all things in the action_ids */
-	fu_dbus_daemon_set_status(self, FWUPD_STATUS_WAITING_FOR_AUTH);
+	fu_daemon_set_status(FU_DAEMON(self), FWUPD_STATUS_WAITING_FOR_AUTH);
 	fu_dbus_daemon_authorize_install_queue(g_steal_pointer(&helper));
 	return TRUE;
 }
@@ -1071,14 +1048,14 @@ fu_dbus_daemon_client_flags_notify_cb(FuClient *client, GParamSpec *pspec, FuMai
 }
 #endif
 
-static GInputStream *
+static FuInputStream *
 fu_dbus_daemon_invocation_get_input_stream(GDBusMethodInvocation *invocation, GError **error)
 {
 #ifdef HAVE_GIO_UNIX
 	GDBusMessage *message;
 	GUnixFDList *fd_list;
-	gint fd;
-	g_autoptr(GInputStream) stream = NULL;
+	g_autofd gint fd = -1;
+	g_autoptr(FuInputStream) stream = NULL;
 
 	/* get the fd */
 	message = g_dbus_method_invocation_get_message(invocation);
@@ -1103,8 +1080,11 @@ fu_dbus_daemon_invocation_get_input_stream(GDBusMethodInvocation *invocation, GE
 		return NULL;
 
 	/* get details about the file (will close the fd when done) */
-	stream = fu_unix_seekable_input_stream_new(fd, TRUE, error);
+	stream = fu_unix_seekable_input_stream_new(g_steal_fd(&fd), TRUE, error);
 	if (stream == NULL)
+		return NULL;
+	if (!fu_unix_seekable_input_stream_require_seal(FU_UNIX_SEEKABLE_INPUT_STREAM(stream),
+							error))
 		return NULL;
 	return g_steal_pointer(&stream);
 #else
@@ -1119,7 +1099,7 @@ fu_dbus_daemon_invocation_get_output_stream(GDBusMethodInvocation *invocation, G
 #ifdef HAVE_GIO_UNIX
 	GDBusMessage *message;
 	GUnixFDList *fd_list;
-	gint fd;
+	g_autofd gint fd = -1;
 	g_autoptr(GOutputStream) stream = NULL;
 
 	/* get the fd */
@@ -1145,7 +1125,7 @@ fu_dbus_daemon_invocation_get_output_stream(GDBusMethodInvocation *invocation, G
 		return NULL;
 
 	/* get details about the file (will close the fd when done) */
-	stream = g_unix_output_stream_new(fd, TRUE);
+	stream = g_unix_output_stream_new(g_steal_fd(&fd), TRUE);
 	if (stream == NULL) {
 		g_set_error_literal(error, FWUPD_ERROR, FWUPD_ERROR_INTERNAL, "invalid stream");
 		return NULL;
@@ -1309,15 +1289,13 @@ fu_dbus_daemon_method_set_approved_firmware(FuDbusDaemon *self,
 					    FuEngineRequest *request,
 					    GDBusMethodInvocation *invocation)
 {
-	g_autofree gchar *checksums_str = NULL;
 	g_auto(GStrv) checksums = NULL;
 	g_autoptr(FuMainAuthHelper) helper = NULL;
 
 	g_variant_get(parameters, "(^as)", &checksums);
-	checksums_str = g_strjoinv(",", checksums);
 
 	/* authenticate */
-	fu_dbus_daemon_set_status(self, FWUPD_STATUS_WAITING_FOR_AUTH);
+	fu_daemon_set_status(FU_DAEMON(self), FWUPD_STATUS_WAITING_FOR_AUTH);
 	helper = g_new0(FuMainAuthHelper, 1);
 	helper->self = self;
 	helper->flags = FU_FIRMWARE_PARSE_FLAG_NO_SEARCH;
@@ -1368,7 +1346,7 @@ fu_dbus_daemon_method_quit(FuDbusDaemon *self,
 	}
 
 	/* authenticate */
-	fu_dbus_daemon_set_status(self, FWUPD_STATUS_WAITING_FOR_AUTH);
+	fu_daemon_set_status(FU_DAEMON(self), FWUPD_STATUS_WAITING_FOR_AUTH);
 	helper = g_new0(FuMainAuthHelper, 1);
 	helper->self = self;
 	helper->request = g_object_ref(request);
@@ -1401,16 +1379,16 @@ fu_dbus_daemon_method_self_sign(FuDbusDaemon *self,
 	while (g_variant_iter_next(iter, "{&sv}", &prop_key, &prop_value)) {
 		g_debug("got option %s", prop_key);
 		if (g_strcmp0(prop_key, "add-timestamp") == 0 &&
-		    g_variant_get_boolean(prop_value) == TRUE)
+		    fwupd_variant_get_boolean(prop_value) == TRUE)
 			helper->flags |= FU_JCAT_SIGN_FLAG_ADD_TIMESTAMP;
 		if (g_strcmp0(prop_key, "add-cert") == 0 &&
-		    g_variant_get_boolean(prop_value) == TRUE)
+		    fwupd_variant_get_boolean(prop_value) == TRUE)
 			helper->flags |= FU_JCAT_SIGN_FLAG_ADD_CERT;
 		g_variant_unref(prop_value);
 	}
 
 	/* authenticate */
-	fu_dbus_daemon_set_status(self, FWUPD_STATUS_WAITING_FOR_AUTH);
+	fu_daemon_set_status(FU_DAEMON(self), FWUPD_STATUS_WAITING_FOR_AUTH);
 	helper->self = self;
 	helper->value = g_steal_pointer(&value);
 	helper->request = g_object_ref(request);
@@ -1532,7 +1510,7 @@ fu_dbus_daemon_method_get_remotes(FuDbusDaemon *self,
 	helper->self = self;
 
 	/* authenticate */
-	fu_dbus_daemon_set_status(self, FWUPD_STATUS_WAITING_FOR_AUTH);
+	fu_daemon_set_status(FU_DAEMON(self), FWUPD_STATUS_WAITING_FOR_AUTH);
 	fu_polkit_authority_check(self->authority,
 				  fu_engine_request_get_sender(request),
 				  "org.freedesktop.fwupd.get-remotes",
@@ -1613,21 +1591,53 @@ fu_dbus_daemon_method_get_host_security_events(FuDbusDaemon *self,
 }
 
 static void
+fu_dbus_daemon_authorize_clear_results_cb(GObject *source, GAsyncResult *res, gpointer user_data)
+{
+	g_autoptr(FuMainAuthHelper) helper = (FuMainAuthHelper *)user_data;
+	g_autoptr(GError) error = NULL;
+	FuEngine *engine = fu_daemon_get_engine(FU_DAEMON(helper->self));
+
+	/* get result */
+	if (!fu_polkit_authority_check_finish(FU_POLKIT_AUTHORITY(source), res, &error)) {
+		fu_dbus_daemon_method_invocation_return_gerror(helper->invocation, error);
+		return;
+	}
+
+	/* authenticated */
+	if (!fu_engine_clear_results(engine, helper->device_id, &error)) {
+		fu_dbus_daemon_method_invocation_return_gerror(helper->invocation, error);
+		return;
+	}
+
+	/* success */
+	g_dbus_method_invocation_return_value(helper->invocation, NULL);
+}
+
+static void
 fu_dbus_daemon_method_clear_results(FuDbusDaemon *self,
 				    GVariant *parameters,
 				    FuEngineRequest *request,
 				    GDBusMethodInvocation *invocation)
 {
-	FuEngine *engine = fu_daemon_get_engine(FU_DAEMON(self));
 	const gchar *device_id;
-	g_autoptr(GError) error = NULL;
+	g_autoptr(FuMainAuthHelper) helper = NULL;
 
 	g_variant_get(parameters, "(&s)", &device_id);
-	if (!fu_engine_clear_results(engine, device_id, &error)) {
-		fu_dbus_daemon_method_invocation_return_gerror(invocation, error);
-		return;
-	}
-	g_dbus_method_invocation_return_value(invocation, NULL);
+
+	/* authenticate */
+	fu_daemon_set_status(FU_DAEMON(self), FWUPD_STATUS_WAITING_FOR_AUTH);
+	helper = g_new0(FuMainAuthHelper, 1);
+	helper->self = self;
+	helper->request = g_object_ref(request);
+	helper->invocation = g_object_ref(invocation);
+	helper->device_id = g_strdup(device_id);
+	fu_polkit_authority_check(self->authority,
+				  fu_engine_request_get_sender(request),
+				  "org.freedesktop.fwupd.clear-results",
+				  fu_dbus_daemon_engine_request_get_authority_check_flags(request),
+				  NULL,
+				  fu_dbus_daemon_authorize_clear_results_cb,
+				  g_steal_pointer(&helper));
 }
 
 static void
@@ -1657,7 +1667,7 @@ fu_dbus_daemon_authorize_emulation_load_cb(GObject *source, GAsyncResult *res, g
 {
 	g_autoptr(FuMainAuthHelper) helper = (FuMainAuthHelper *)user_data;
 	g_autoptr(GError) error = NULL;
-	g_autoptr(GInputStream) stream = NULL;
+	g_autoptr(FuInputStream) stream = NULL;
 	FuEngine *engine = fu_daemon_get_engine(FU_DAEMON(helper->self));
 
 	/* get result */
@@ -1698,7 +1708,7 @@ fu_dbus_daemon_method_emulation_load(FuDbusDaemon *self,
 
 	g_variant_get(parameters, "(h)", &fd_handle);
 
-	fu_dbus_daemon_set_status(self, FWUPD_STATUS_WAITING_FOR_AUTH);
+	fu_daemon_set_status(FU_DAEMON(self), FWUPD_STATUS_WAITING_FOR_AUTH);
 	helper = g_new0(FuMainAuthHelper, 1);
 	helper->self = self;
 	helper->request = g_object_ref(request);
@@ -1754,7 +1764,7 @@ fu_dbus_daemon_method_emulation_save(FuDbusDaemon *self,
 
 	g_variant_get(parameters, "(h)", &fd_handle);
 
-	fu_dbus_daemon_set_status(self, FWUPD_STATUS_WAITING_FOR_AUTH);
+	fu_daemon_set_status(FU_DAEMON(self), FWUPD_STATUS_WAITING_FOR_AUTH);
 	helper = g_new0(FuMainAuthHelper, 1);
 	helper->self = self;
 	helper->request = g_object_ref(request);
@@ -1805,16 +1815,22 @@ fu_dbus_daemon_authorize_modify_device_cb(GObject *source, GAsyncResult *res, gp
 	    helper->invocation);
 }
 
-static gboolean
-fu_dbus_daemon_method_modify_device_flag_needs_auth(const gchar *key, const gchar *value)
+static const gchar *
+fu_dbus_daemon_method_modify_device_flag_to_action_id(const gchar *key,
+						      const gchar *value,
+						      GError **error)
 {
-	if (g_strcmp0(key, "Flags") != 0)
-		return FALSE;
-	if (g_strcmp0(value, "emulation-tag") == 0)
-		return TRUE;
-	if (g_strcmp0(value, "~emulation-tag") == 0)
-		return TRUE;
-	return FALSE;
+	if (g_strcmp0(key, "Flags") == 0) {
+		if (g_strcmp0(value, "emulation-tag") == 0 ||
+		    g_strcmp0(value, "~emulation-tag") == 0)
+			return "org.freedesktop.fwupd.emulation-tag";
+		return "org.freedesktop.fwupd.modify-device";
+	}
+	g_set_error_literal(error,
+			    FWUPD_ERROR,
+			    FWUPD_ERROR_NOT_SUPPORTED,
+			    "key value pair not supported");
+	return NULL;
 }
 
 static void
@@ -1826,32 +1842,35 @@ fu_dbus_daemon_method_modify_device(FuDbusDaemon *self,
 	const gchar *device_id;
 	const gchar *key;
 	const gchar *value;
+	const gchar *action_id;
+	g_autoptr(FuMainAuthHelper) helper = NULL;
+	g_autoptr(GError) error = NULL;
 
 	g_variant_get(parameters, "(&s&s&s)", &device_id, &key, &value);
-	if (fu_dbus_daemon_method_modify_device_flag_needs_auth(key, value)) {
-		g_autoptr(FuMainAuthHelper) helper = g_new0(FuMainAuthHelper, 1);
-		helper->self = self;
-		helper->request = g_object_ref(request);
-		helper->invocation = g_object_ref(invocation);
-		helper->device_id = g_strdup(device_id);
-		helper->key = g_strdup(key);
-		helper->value = g_strdup(value);
-		fu_dbus_daemon_set_status(self, FWUPD_STATUS_WAITING_FOR_AUTH);
-		fu_polkit_authority_check(
-		    self->authority,
-		    fu_engine_request_get_sender(request),
-		    "org.freedesktop.fwupd.emulation-tag",
-		    fu_dbus_daemon_engine_request_get_authority_check_flags(request),
-		    NULL,
-		    fu_dbus_daemon_authorize_modify_device_cb,
-		    g_steal_pointer(&helper));
-	} else
-		fu_dbus_daemon_authorize_modify_device_internal(
-		    fu_daemon_get_engine(FU_DAEMON(self)),
-		    device_id,
-		    key,
-		    value,
-		    invocation);
+
+	/* use a specific action-id for flag key=value */
+	action_id = fu_dbus_daemon_method_modify_device_flag_to_action_id(key, value, &error);
+	if (action_id == NULL) {
+		fu_dbus_daemon_method_invocation_return_gerror(invocation, error);
+		return;
+	}
+
+	/* authenticate */
+	helper = g_new0(FuMainAuthHelper, 1);
+	helper->self = self;
+	helper->request = g_object_ref(request);
+	helper->invocation = g_object_ref(invocation);
+	helper->device_id = g_strdup(device_id);
+	helper->key = g_strdup(key);
+	helper->value = g_strdup(value);
+	fu_daemon_set_status(FU_DAEMON(self), FWUPD_STATUS_WAITING_FOR_AUTH);
+	fu_polkit_authority_check(self->authority,
+				  fu_engine_request_get_sender(request),
+				  action_id,
+				  fu_dbus_daemon_engine_request_get_authority_check_flags(request),
+				  NULL,
+				  fu_dbus_daemon_authorize_modify_device_cb,
+				  g_steal_pointer(&helper));
 }
 
 static void
@@ -1872,36 +1891,38 @@ fu_dbus_daemon_method_get_results(FuDbusDaemon *self,
 		fu_dbus_daemon_method_invocation_return_gerror(invocation, error);
 		return;
 	}
-	val = fwupd_codec_to_variant(FWUPD_CODEC(device), FWUPD_CODEC_FLAG_TRUSTED);
+	val = fwupd_codec_to_variant(FWUPD_CODEC(device),
+				     fu_engine_request_get_converter_flags(request));
 	g_dbus_method_invocation_return_value(invocation, g_variant_new_tuple(&val, 1));
 }
 
-static void
-fu_dbus_daemon_method_update_metadata(FuDbusDaemon *self,
-				      GVariant *parameters,
-				      FuEngineRequest *request,
-				      GDBusMethodInvocation *invocation)
-{
 #ifdef HAVE_GIO_UNIX
-	FuEngine *engine = fu_daemon_get_engine(FU_DAEMON(self));
+static void
+fu_dbus_daemon_authorize_update_metadata_cb(GObject *source, GAsyncResult *res, gpointer user_data)
+{
+	g_autoptr(FuMainAuthHelper) helper = (FuMainAuthHelper *)user_data;
+	g_autoptr(GError) error = NULL;
+	FuEngine *engine = fu_daemon_get_engine(FU_DAEMON(helper->self));
 	GDBusMessage *message;
 	GUnixFDList *fd_list;
-	const gchar *remote_id = NULL;
-	gint fd_data;
-	gint fd_sig;
-	g_autoptr(GError) error = NULL;
+	g_autofd gint fd_data = -1;
+	g_autofd gint fd_sig = -1;
 
-	g_variant_get(parameters, "(&shh)", &remote_id, &fd_data, &fd_sig);
+	/* get result */
+	if (!fu_polkit_authority_check_finish(FU_POLKIT_AUTHORITY(source), res, &error)) {
+		fu_dbus_daemon_method_invocation_return_gerror(helper->invocation, error);
+		return;
+	}
 
-	/* update the metadata store */
-	message = g_dbus_method_invocation_get_message(invocation);
+	/* get the fds from the message */
+	message = g_dbus_method_invocation_get_message(helper->invocation);
 	fd_list = g_dbus_message_get_unix_fd_list(message);
 	if (fd_list == NULL) {
 		g_set_error_literal(&error,
 				    FWUPD_ERROR,
 				    FWUPD_ERROR_INTERNAL,
 				    "no file descriptors are associated");
-		fu_dbus_daemon_method_invocation_return_gerror(invocation, error);
+		fu_dbus_daemon_method_invocation_return_gerror(helper->invocation, error);
 		return;
 	}
 	if (g_unix_fd_list_get_length(fd_list) != 2) {
@@ -1910,27 +1931,62 @@ fu_dbus_daemon_method_update_metadata(FuDbusDaemon *self,
 			    FWUPD_ERROR_INTERNAL,
 			    "wrong number of file descriptors: %i",
 			    g_unix_fd_list_get_length(fd_list));
-		fu_dbus_daemon_method_invocation_return_gerror(invocation, error);
+		fu_dbus_daemon_method_invocation_return_gerror(helper->invocation, error);
 		return;
 	}
 	fd_data = g_unix_fd_list_get(fd_list, 0, &error);
 	if (fd_data < 0) {
-		fu_dbus_daemon_method_invocation_return_gerror(invocation, error);
+		fu_dbus_daemon_method_invocation_return_gerror(helper->invocation, error);
 		return;
 	}
 	fd_sig = g_unix_fd_list_get(fd_list, 1, &error);
 	if (fd_sig < 0) {
-		fu_dbus_daemon_method_invocation_return_gerror(invocation, error);
+		fu_dbus_daemon_method_invocation_return_gerror(helper->invocation, error);
 		return;
 	}
 
 	/* store new metadata (will close the fds when done) */
-	if (!fu_engine_update_metadata(engine, remote_id, fd_data, fd_sig, &error)) {
-		g_prefix_error(&error, "Failed to update metadata for %s: ", remote_id);
-		fu_dbus_daemon_method_invocation_return_gerror(invocation, error);
+	if (!fu_engine_update_metadata(engine,
+				       helper->remote_id,
+				       g_steal_fd(&fd_data),
+				       g_steal_fd(&fd_sig),
+				       &error)) {
+		g_prefix_error(&error, "Failed to update metadata for %s: ", helper->remote_id);
+		fu_dbus_daemon_method_invocation_return_gerror(helper->invocation, error);
 		return;
 	}
-	g_dbus_method_invocation_return_value(invocation, NULL);
+	g_dbus_method_invocation_return_value(helper->invocation, NULL);
+}
+#endif /* HAVE_GIO_UNIX */
+
+static void
+fu_dbus_daemon_method_update_metadata(FuDbusDaemon *self,
+				      GVariant *parameters,
+				      FuEngineRequest *request,
+				      GDBusMethodInvocation *invocation)
+{
+#ifdef HAVE_GIO_UNIX
+	const gchar *remote_id = NULL;
+	gint fd_data;
+	gint fd_sig;
+	g_autoptr(FuMainAuthHelper) helper = NULL;
+
+	g_variant_get(parameters, "(&shh)", &remote_id, &fd_data, &fd_sig);
+
+	/* authenticate */
+	fu_daemon_set_status(FU_DAEMON(self), FWUPD_STATUS_WAITING_FOR_AUTH);
+	helper = g_new0(FuMainAuthHelper, 1);
+	helper->self = self;
+	helper->request = g_object_ref(request);
+	helper->invocation = g_object_ref(invocation);
+	helper->remote_id = g_strdup(remote_id);
+	fu_polkit_authority_check(self->authority,
+				  fu_engine_request_get_sender(request),
+				  "org.freedesktop.fwupd.refresh-remote",
+				  fu_dbus_daemon_engine_request_get_authority_check_flags(request),
+				  NULL,
+				  fu_dbus_daemon_authorize_update_metadata_cb,
+				  g_steal_pointer(&helper));
 #else
 	g_dbus_method_invocation_return_error_literal(invocation,
 						      FWUPD_ERROR,
@@ -1951,7 +2007,7 @@ fu_dbus_daemon_method_unlock(FuDbusDaemon *self,
 	g_variant_get(parameters, "(&s)", &device_id);
 
 	/* authenticate */
-	fu_dbus_daemon_set_status(self, FWUPD_STATUS_WAITING_FOR_AUTH);
+	fu_daemon_set_status(FU_DAEMON(self), FWUPD_STATUS_WAITING_FOR_AUTH);
 	helper = g_new0(FuMainAuthHelper, 1);
 	helper->self = self;
 	helper->request = g_object_ref(request);
@@ -1978,7 +2034,7 @@ fu_dbus_daemon_method_activate(FuDbusDaemon *self,
 	g_variant_get(parameters, "(&s)", &device_id);
 
 	/* authenticate */
-	fu_dbus_daemon_set_status(self, FWUPD_STATUS_WAITING_FOR_AUTH);
+	fu_daemon_set_status(FU_DAEMON(self), FWUPD_STATUS_WAITING_FOR_AUTH);
 	helper = g_new0(FuMainAuthHelper, 1);
 	helper->self = self;
 	helper->request = g_object_ref(request);
@@ -2055,13 +2111,44 @@ fu_dbus_daemon_method_modify_remote(FuDbusDaemon *self,
 				    FuEngineRequest *request,
 				    GDBusMethodInvocation *invocation)
 {
+	const gchar *action_id;
 	const gchar *remote_id = NULL;
 	const gchar *key = NULL;
 	const gchar *value = NULL;
 	g_autoptr(FuMainAuthHelper) helper = NULL;
+	const gchar *keys_enable[] = {
+	    "ApprovalRequired",
+	    "AutomaticReports",
+	    "AutomaticSecurityReports",
+	    "Enabled",
+	    NULL,
+	};
+	const gchar *keys_modify[] = {
+	    "FirmwareBaseURI",
+	    "MetadataURI",
+	    "ReportURI",
+	    "Username",
+	    "Password",
+	    NULL,
+	};
 
 	/* check the id exists */
 	g_variant_get(parameters, "(&s&s&s)", &remote_id, &key, &value);
+
+	/* find the correct polkit authorization */
+	if (g_strv_contains(keys_enable, key)) {
+		action_id = "org.freedesktop.fwupd.enable-remote";
+	} else if (g_strv_contains(keys_modify, key)) {
+		action_id = "org.freedesktop.fwupd.modify-remote";
+	} else {
+		g_dbus_method_invocation_return_error(invocation,
+						      FWUPD_ERROR,
+						      FWUPD_ERROR_NOT_SUPPORTED,
+						      "setting %s=%s not supported",
+						      key,
+						      value);
+		return;
+	}
 
 	/* create helper object */
 	helper = g_new0(FuMainAuthHelper, 1);
@@ -2073,10 +2160,10 @@ fu_dbus_daemon_method_modify_remote(FuDbusDaemon *self,
 	helper->self = self;
 
 	/* authenticate */
-	fu_dbus_daemon_set_status(self, FWUPD_STATUS_WAITING_FOR_AUTH);
+	fu_daemon_set_status(FU_DAEMON(self), FWUPD_STATUS_WAITING_FOR_AUTH);
 	fu_polkit_authority_check(self->authority,
 				  fu_engine_request_get_sender(request),
-				  "org.freedesktop.fwupd.modify-remote",
+				  action_id,
 				  fu_dbus_daemon_engine_request_get_authority_check_flags(request),
 				  NULL,
 				  fu_dbus_daemon_authorize_modify_remote_cb,
@@ -2103,7 +2190,7 @@ fu_dbus_daemon_method_clean_remote(FuDbusDaemon *self,
 	helper->self = self;
 
 	/* authenticate */
-	fu_dbus_daemon_set_status(self, FWUPD_STATUS_WAITING_FOR_AUTH);
+	fu_daemon_set_status(FU_DAEMON(self), FWUPD_STATUS_WAITING_FOR_AUTH);
 	fu_polkit_authority_check(self->authority,
 				  fu_engine_request_get_sender(request),
 				  "org.freedesktop.fwupd.clean-remote",
@@ -2133,7 +2220,7 @@ fu_dbus_daemon_method_verify_update(FuDbusDaemon *self,
 	helper->self = self;
 
 	/* authenticate */
-	fu_dbus_daemon_set_status(self, FWUPD_STATUS_WAITING_FOR_AUTH);
+	fu_daemon_set_status(FU_DAEMON(self), FWUPD_STATUS_WAITING_FOR_AUTH);
 	fu_polkit_authority_check(self->authority,
 				  fu_engine_request_get_sender(request),
 				  "org.freedesktop.fwupd.verify-update",
@@ -2144,34 +2231,67 @@ fu_dbus_daemon_method_verify_update(FuDbusDaemon *self,
 }
 
 static void
-fu_dbus_daemon_method_verify(FuDbusDaemon *self,
-			     GVariant *parameters,
-			     FuEngineRequest *request,
-			     GDBusMethodInvocation *invocation)
+fu_dbus_daemon_authorize_verify_cb(GObject *source, GAsyncResult *res, gpointer user_data)
 {
-	FuEngine *engine = fu_daemon_get_engine(FU_DAEMON(self));
-	const gchar *device_id = NULL;
+	g_autoptr(FuMainAuthHelper) helper = (FuMainAuthHelper *)user_data;
 	g_autoptr(GError) error = NULL;
 	g_autoptr(FuProgress) progress = fu_progress_new(G_STRLOC);
+	FuEngine *engine = fu_daemon_get_engine(FU_DAEMON(helper->self));
 
-	g_variant_get(parameters, "(&s)", &device_id);
+	/* get result */
+	if (!fu_polkit_authority_check_finish(FU_POLKIT_AUTHORITY(source), res, &error)) {
+		fu_dbus_daemon_method_invocation_return_gerror(helper->invocation, error);
+		return;
+	}
 
 	/* progress */
 	fu_progress_set_profile(progress, g_log_get_debug_enabled());
 	g_signal_connect(FU_PROGRESS(progress),
 			 "percentage-changed",
 			 G_CALLBACK(fu_dbus_daemon_progress_percentage_changed_cb),
-			 self);
+			 helper->self);
 	g_signal_connect(FU_PROGRESS(progress),
 			 "status-changed",
 			 G_CALLBACK(fu_dbus_daemon_progress_status_changed_cb),
-			 self);
+			 helper->self);
 
-	if (!fu_engine_verify(engine, device_id, progress, &error)) {
-		fu_dbus_daemon_method_invocation_return_gerror(invocation, error);
+	/* authenticated */
+	if (!fu_engine_verify(engine, helper->device_id, progress, &error)) {
+		fu_dbus_daemon_method_invocation_return_gerror(helper->invocation, error);
 		return;
 	}
-	g_dbus_method_invocation_return_value(invocation, NULL);
+
+	/* success */
+	g_dbus_method_invocation_return_value(helper->invocation, NULL);
+}
+
+static void
+fu_dbus_daemon_method_verify(FuDbusDaemon *self,
+			     GVariant *parameters,
+			     FuEngineRequest *request,
+			     GDBusMethodInvocation *invocation)
+{
+	const gchar *device_id = NULL;
+	g_autoptr(FuMainAuthHelper) helper = NULL;
+
+	g_variant_get(parameters, "(&s)", &device_id);
+
+	/* create helper object */
+	helper = g_new0(FuMainAuthHelper, 1);
+	helper->request = g_object_ref(request);
+	helper->invocation = g_object_ref(invocation);
+	helper->device_id = g_strdup(device_id);
+	helper->self = self;
+
+	/* authenticate */
+	fu_daemon_set_status(FU_DAEMON(self), FWUPD_STATUS_WAITING_FOR_AUTH);
+	fu_polkit_authority_check(self->authority,
+				  fu_engine_request_get_sender(request),
+				  "org.freedesktop.fwupd.verify",
+				  fu_dbus_daemon_engine_request_get_authority_check_flags(request),
+				  NULL,
+				  fu_dbus_daemon_authorize_verify_cb,
+				  g_steal_pointer(&helper));
 }
 
 static void
@@ -2199,12 +2319,20 @@ fu_dbus_daemon_method_set_hints(FuDbusDaemon *self,
 {
 	const gchar *prop_key;
 	const gchar *prop_value;
+	guint cnt = 0;
 	g_autoptr(FuClient) client = NULL;
 	g_autoptr(GVariantIter) iter = NULL;
 
 	g_variant_get(parameters, "(a{ss})", &iter);
 	client = fu_client_list_register(self->client_list, fu_engine_request_get_sender(request));
 	while (g_variant_iter_next(iter, "{&s&s}", &prop_key, &prop_value)) {
+		if (++cnt > FU_DBUS_DAEMON_SET_HINTS_MAX) {
+			g_dbus_method_invocation_return_error_literal(invocation,
+								      FWUPD_ERROR,
+								      FWUPD_ERROR_NOT_SUPPORTED,
+								      "too many hints specified");
+			return;
+		}
 		g_debug("got hint %s=%s", prop_key, prop_value);
 		fu_client_insert_hint(client, prop_key, prop_value);
 	}
@@ -2221,6 +2349,8 @@ fu_dbus_daemon_method_inhibit(FuDbusDaemon *self,
 	const gchar *reason = NULL;
 	const gchar *sender = fu_engine_request_get_sender(request);
 	guint sender_count = 0;
+	g_autofree gchar *id = NULL;
+	g_autoptr(GError) error_local = NULL;
 
 	g_variant_get(parameters, "(&s)", &reason);
 
@@ -2249,11 +2379,17 @@ fu_dbus_daemon_method_inhibit(FuDbusDaemon *self,
 		return;
 	}
 
+	/* use a cryptographically secure RNG */
+	id = fu_common_get_random_string(6, &error_local);
+	if (id == NULL) {
+		g_dbus_method_invocation_return_gerror(invocation, error_local);
+		return;
+	}
+
 	/* watch */
 	inhibit = g_new0(FuDbusDaemonSystemInhibit, 1);
 	inhibit->sender = g_strdup(sender);
-	inhibit->id =
-	    g_strdup_printf("dbus-%i", g_random_int_range(1, G_MAXINT - 1)); /* nocheck:blocked */
+	inhibit->id = g_strdup_printf("dbus-%s", id);
 	inhibit->watcher_id =
 	    g_bus_watch_name_on_connection(self->connection,
 					   sender,
@@ -2275,6 +2411,7 @@ fu_dbus_daemon_method_install(FuDbusDaemon *self,
 {
 #ifdef HAVE_GIO_UNIX
 	FuEngine *engine = fu_daemon_get_engine(FU_DAEMON(self));
+	FuContext *ctx = fu_engine_get_context(engine);
 	GVariant *prop_value;
 	const gchar *device_id = NULL;
 	const gchar *prop_key;
@@ -2297,18 +2434,23 @@ fu_dbus_daemon_method_install(FuDbusDaemon *self,
 	/* get flags */
 	while (g_variant_iter_next(iter, "{&sv}", &prop_key, &prop_value)) {
 		g_debug("got option %s", prop_key);
-		if (g_strcmp0(prop_key, "install-flags") == 0)
-			helper->flags = g_variant_get_uint64(prop_value);
+		if (g_strcmp0(prop_key, "install-flags") == 0) {
+			const guint64 allowed_mask =
+			    FWUPD_INSTALL_FLAG_ALLOW_REINSTALL | FWUPD_INSTALL_FLAG_ALLOW_OLDER |
+			    FWUPD_INSTALL_FLAG_ALLOW_BRANCH_SWITCH | FWUPD_INSTALL_FLAG_FORCE |
+			    FWUPD_INSTALL_FLAG_NO_HISTORY | FWUPD_INSTALL_FLAG_ONLY_EMULATED;
+			helper->flags = fwupd_variant_get_uint64(prop_value) & allowed_mask;
+		}
 
 		/* these are all set by libfwupd < 2.0.x; parse for compatibility */
 		if (g_strcmp0(prop_key, "allow-older") == 0 &&
-		    g_variant_get_boolean(prop_value) == TRUE)
+		    fwupd_variant_get_boolean(prop_value))
 			helper->flags |= FWUPD_INSTALL_FLAG_ALLOW_OLDER;
 		if (g_strcmp0(prop_key, "allow-reinstall") == 0 &&
-		    g_variant_get_boolean(prop_value) == TRUE)
+		    fwupd_variant_get_boolean(prop_value))
 			helper->flags |= FWUPD_INSTALL_FLAG_ALLOW_REINSTALL;
 		if (g_strcmp0(prop_key, "allow-branch-switch") == 0 &&
-		    g_variant_get_boolean(prop_value) == TRUE)
+		    fwupd_variant_get_boolean(prop_value))
 			helper->flags |= FWUPD_INSTALL_FLAG_ALLOW_BRANCH_SWITCH;
 
 		g_variant_unref(prop_value);
@@ -2322,7 +2464,7 @@ fu_dbus_daemon_method_install(FuDbusDaemon *self,
 	}
 
 	/* relax these */
-	if (fu_engine_config_get_ignore_requirements(fu_engine_get_config(engine)))
+	if (fu_context_get_config_bool(ctx, "IgnoreRequirements"))
 		helper->flags |= FWUPD_INSTALL_FLAG_IGNORE_REQUIREMENTS;
 
 	/* install all the things in the store */
@@ -2396,7 +2538,7 @@ fu_dbus_daemon_method_get_details(FuDbusDaemon *self,
 	FuEngine *engine = fu_daemon_get_engine(FU_DAEMON(self));
 	gint32 fd_handle = 0;
 	g_autoptr(GError) error = NULL;
-	g_autoptr(GInputStream) stream = NULL;
+	g_autoptr(FuInputStream) stream = NULL;
 	g_autoptr(GPtrArray) results = NULL;
 
 	/* get parameters */
@@ -2417,7 +2559,7 @@ fu_dbus_daemon_method_get_details(FuDbusDaemon *self,
 	}
 	g_dbus_method_invocation_return_value(
 	    invocation,
-	    fwupd_codec_array_to_variant(results, FWUPD_CODEC_FLAG_TRUSTED));
+	    fwupd_codec_array_to_variant(results, fu_engine_request_get_converter_flags(request)));
 #else
 	g_dbus_method_invocation_return_error_literal(invocation,
 						      FWUPD_ERROR,
@@ -2450,7 +2592,7 @@ fu_dbus_daemon_method_get_bios_settings(FuDbusDaemon *self,
 		g_autoptr(FuMainAuthHelper) helper = NULL;
 
 		/* authenticate */
-		fu_dbus_daemon_set_status(self, FWUPD_STATUS_WAITING_FOR_AUTH);
+		fu_daemon_set_status(FU_DAEMON(self), FWUPD_STATUS_WAITING_FOR_AUTH);
 		helper = g_new0(FuMainAuthHelper, 1);
 		helper->self = self;
 		helper->request = g_object_ref(request);
@@ -2480,7 +2622,7 @@ fu_dbus_daemon_method_set_bios_settings(FuDbusDaemon *self,
 	g_variant_get(parameters, "(a{ss})", &iter);
 
 	/* authenticate */
-	fu_dbus_daemon_set_status(self, FWUPD_STATUS_WAITING_FOR_AUTH);
+	fu_daemon_set_status(FU_DAEMON(self), FWUPD_STATUS_WAITING_FOR_AUTH);
 	helper = g_new0(FuMainAuthHelper, 1);
 	helper->self = self;
 	helper->request = g_object_ref(request);
@@ -2510,7 +2652,7 @@ fu_dbus_daemon_method_fix_host_security_attr(FuDbusDaemon *self,
 	g_variant_get(parameters, "(&s)", &appstream_id);
 
 	/* authenticate */
-	fu_dbus_daemon_set_status(self, FWUPD_STATUS_WAITING_FOR_AUTH);
+	fu_daemon_set_status(FU_DAEMON(self), FWUPD_STATUS_WAITING_FOR_AUTH);
 	helper = g_new0(FuMainAuthHelper, 1);
 	helper->self = self;
 	helper->request = g_object_ref(request);
@@ -2538,7 +2680,7 @@ fu_dbus_daemon_method_undo_host_security_attr(FuDbusDaemon *self,
 	g_variant_get(parameters, "(&s)", &appstream_id);
 
 	/* authenticate */
-	fu_dbus_daemon_set_status(self, FWUPD_STATUS_WAITING_FOR_AUTH);
+	fu_daemon_set_status(FU_DAEMON(self), FWUPD_STATUS_WAITING_FOR_AUTH);
 	helper = g_new0(FuMainAuthHelper, 1);
 	helper->self = self;
 	helper->request = g_object_ref(request);
@@ -2695,6 +2837,7 @@ fu_dbus_daemon_get_property(GDBusConnection *connection_,
 {
 	FuDbusDaemon *self = FU_DBUS_DAEMON(user_data);
 	FuEngine *engine = fu_daemon_get_engine(FU_DAEMON(self));
+	FuContext *ctx = fu_engine_get_context(engine);
 
 	/* activity */
 	fu_engine_idle_reset(engine);
@@ -2702,31 +2845,33 @@ fu_dbus_daemon_get_property(GDBusConnection *connection_,
 	if (g_strcmp0(property_name, "DaemonVersion") == 0)
 		return g_variant_new_string(PACKAGE_VERSION);
 
-	if (g_strcmp0(property_name, "HostBkc") == 0)
-		return g_variant_new_string(fu_engine_get_host_bkc(engine));
+	if (g_strcmp0(property_name, "HostBkc") == 0) {
+		g_autofree gchar *host_bkc = fu_context_get_config_str(ctx, "HostBkc");
+		if (host_bkc == NULL)
+			return g_variant_new_string("");
+		return g_variant_new_string(host_bkc);
+	}
 
 	if (g_strcmp0(property_name, "Tainted") == 0)
 		return g_variant_new_boolean(FALSE);
 
 	if (g_strcmp0(property_name, "Status") == 0)
-		return g_variant_new_uint32(self->status);
+		return g_variant_new_uint32(fu_daemon_get_status(FU_DAEMON(self)));
 
-	if (g_strcmp0(property_name, "Percentage") == 0)
+	if (g_strcmp0(property_name, "Percentage") == 0) {
+		gdouble percentage = fu_daemon_get_percentage(FU_DAEMON(self));
 		return g_variant_new_uint32(
-		    fwupd_percentage_is_valid(self->percentage) ? (guint32)self->percentage : 0);
+		    fwupd_percentage_is_valid(percentage) ? (guint32)percentage : 0);
+	}
 
 	if (g_strcmp0(property_name, "PercentageFull") == 0)
-		return g_variant_new_double(self->percentage);
+		return g_variant_new_double(fu_daemon_get_percentage(FU_DAEMON(self)));
 
-	if (g_strcmp0(property_name, FWUPD_RESULT_KEY_BATTERY_LEVEL) == 0) {
-		FuContext *ctx = fu_engine_get_context(engine);
+	if (g_strcmp0(property_name, FWUPD_RESULT_KEY_BATTERY_LEVEL) == 0)
 		return g_variant_new_uint32(fu_context_get_battery_level(ctx));
-	}
 
-	if (g_strcmp0(property_name, FWUPD_RESULT_KEY_BATTERY_THRESHOLD) == 0) {
-		FuContext *ctx = fu_engine_get_context(engine);
+	if (g_strcmp0(property_name, FWUPD_RESULT_KEY_BATTERY_THRESHOLD) == 0)
 		return g_variant_new_uint32(fu_context_get_battery_threshold(ctx));
-	}
 
 	if (g_strcmp0(property_name, "HostVendor") == 0)
 		return g_variant_new_string(fu_engine_get_host_vendor(engine));
@@ -2750,6 +2895,14 @@ fu_dbus_daemon_get_property(GDBusConnection *connection_,
 	if (g_strcmp0(property_name, "HostSecurityId") == 0) {
 #ifdef HAVE_HSI
 		g_autofree gchar *tmp = fu_engine_get_host_security_id(engine, NULL);
+		if (tmp == NULL) {
+			g_set_error(error, /* nocheck:error */
+				    G_DBUS_ERROR,
+				    G_DBUS_ERROR_NOT_SUPPORTED,
+				    "failed to get daemon property %s",
+				    property_name);
+			return NULL;
+		}
 		return g_variant_new_string(tmp);
 #else
 		g_set_error(error, /* nocheck:error */
@@ -2765,8 +2918,7 @@ fu_dbus_daemon_get_property(GDBusConnection *connection_,
 		return g_variant_new_boolean(isatty(fileno(stdout)) != 0);
 
 	if (g_strcmp0(property_name, "OnlyTrusted") == 0) {
-		return g_variant_new_boolean(
-		    fu_engine_config_get_only_trusted(fu_engine_get_config(engine)));
+		return g_variant_new_boolean(fu_context_get_config_bool(ctx, "OnlyTrusted"));
 	}
 	if (g_strcmp0(property_name, "Hwids") == 0)
 		return fu_dbus_daemon_get_property_hwids(self);
@@ -2990,6 +3142,7 @@ fu_dbus_daemon_setup(FuDaemon *daemon,
 				FU_ENGINE_LOAD_FLAG_REMOTES | FU_ENGINE_LOAD_FLAG_EXTERNAL_PLUGINS |
 				FU_ENGINE_LOAD_FLAG_BUILTIN_PLUGINS |
 				FU_ENGINE_LOAD_FLAG_ENSURE_CLIENT_CERT |
+				FU_ENGINE_LOAD_FLAG_PATH_STORE_DEFAULTS |
 				FU_ENGINE_LOAD_FLAG_DEVICE_HOTPLUG | FU_ENGINE_LOAD_FLAG_HISTORY,
 			    fu_progress_get_child(progress),
 			    error)) {
@@ -3056,11 +3209,43 @@ fu_dbus_daemon_setup(FuDaemon *daemon,
 }
 
 static void
+fu_dbus_daemon_status_notify_cb(FuDaemon *daemon, GParamSpec *pspec, gpointer user_data)
+{
+	FuDbusDaemon *self = FU_DBUS_DAEMON(daemon);
+	FwupdStatus status = fu_daemon_get_status(daemon);
+	g_debug("emitting PropertyChanged('Status'='%s')", fwupd_status_to_string(status));
+	fu_dbus_daemon_emit_property_changed(self, "Status", g_variant_new_uint32(status));
+}
+
+static void
+fu_dbus_daemon_percentage_notify_cb(FuDaemon *daemon, GParamSpec *pspec, gpointer user_data)
+{
+	FuDbusDaemon *self = FU_DBUS_DAEMON(daemon);
+	gdouble percentage = fu_daemon_get_percentage(daemon);
+
+	g_debug("emitting PropertyChanged('Percentage'='%.1f%%')", percentage);
+	fu_dbus_daemon_emit_property_changed(
+	    self,
+	    "Percentage",
+	    g_variant_new_uint32(fwupd_percentage_is_valid(percentage) ? (guint32)percentage : 0));
+	fu_dbus_daemon_emit_property_changed(self,
+					     "PercentageFull",
+					     g_variant_new_double(percentage));
+}
+
+static void
 fu_dbus_daemon_init(FuDbusDaemon *self)
 {
-	self->status = FWUPD_STATUS_IDLE;
 	self->system_inhibits =
 	    g_ptr_array_new_with_free_func((GDestroyNotify)fu_dbus_daemon_system_inhibit_free);
+	g_signal_connect(FU_DAEMON(self),
+			 "notify::status",
+			 G_CALLBACK(fu_dbus_daemon_status_notify_cb),
+			 NULL);
+	g_signal_connect(FU_DAEMON(self),
+			 "notify::percentage",
+			 G_CALLBACK(fu_dbus_daemon_percentage_notify_cb),
+			 NULL);
 }
 
 static void

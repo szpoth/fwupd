@@ -20,7 +20,7 @@
 #define UPD_PACKET_HEADER_SIZE		     (2 * sizeof(guint32))
 #define HASH_TIMEOUT			     1500
 #define MAX_DATA_SIZE			     8192 /* 8k */
-#define PAYLOAD_SIZE			     MAX_DATA_SIZE - UPD_PACKET_HEADER_SIZE
+#define PAYLOAD_SIZE			     (MAX_DATA_SIZE - UPD_PACKET_HEADER_SIZE)
 #define UPD_INTERFACE_SUBPROTOCOL_ID	     101
 #define BULK_TRANSFER_TIMEOUT		     1000
 #define HASH_VALUE_SIZE			     16
@@ -39,21 +39,12 @@ enum { EP_OUT, EP_IN, EP_LAST };
 enum { BULK_INTERFACE_UPD };
 
 #define FU_LOGITECH_SCRIBE_DEVICE_IOCTL_TIMEOUT 5000 /* ms */
-/* 2 byte for get len query */
-#define kDefaultUvcGetLenQueryControlSize 2
 
-const guchar kLogiCameraVersionSelector = 1;
-const guchar kLogiUvcXuDevInfoCsEepromVersion = 3;
-const guint kLogiVideoImageVersionMaxSize = 32;
-const guchar kLogiVideoAitInitiateSetMMPData = 1;
-const guchar kLogiVideoAitFinalizeSetMMPData = 1;
-const guchar kLogiUnitIdAccessMmp = 6;
-const guchar kLogiUvcXuAitCustomCsSetMmp = 4;
-const guchar kLogiUvcXuAitCustomCsGetMmpResult = 5;
-const guchar kLogiUnitIdPeripheralControl = 11;
+#define FU_LOGITECH_SCRIBE_UVC_GET_LEN_SIZE 2
 
-const guchar kLogiUnitIdCameraVersion = 8;
-const guchar kLogiAitSetMmpCmdFwBurning = 1;
+#define FU_LOGITECH_SCRIBE_CAMERA_VERSION_SELECTOR 1
+
+#define FU_LOGITECH_SCRIBE_UNIT_ID_CAMERA_VERSION 8
 
 struct _FuLogitechScribeDevice {
 	FuV4lDevice parent_instance;
@@ -86,7 +77,7 @@ fu_logitech_scribe_device_send(FuLogitechScribeDevice *self,
 	}
 	if (!fu_usb_device_bulk_transfer(FU_USB_DEVICE(usb_device),
 					 ep,
-					 (guint8 *)buf->data,
+					 buf->data,
 					 buf->len,
 					 &transferred,
 					 BULK_TRANSFER_TIMEOUT,
@@ -219,7 +210,7 @@ fu_logitech_scribe_device_compute_hash_cb(const guint8 *buf,
 }
 
 static gchar *
-fu_logitech_scribe_device_compute_hash(GInputStream *stream, GError **error)
+fu_logitech_scribe_device_compute_hash(FuInputStream *stream, GError **error)
 {
 	guint8 md5buf[HASH_VALUE_SIZE] = {0};
 	gsize data_len = sizeof(md5buf);
@@ -230,7 +221,7 @@ fu_logitech_scribe_device_compute_hash(GInputStream *stream, GError **error)
 				      error))
 		return NULL;
 	g_checksum_get_digest(checksum, (guint8 *)&md5buf, &data_len);
-	return g_base64_encode(md5buf, sizeof(md5buf));
+	return fu_base64_encode(md5buf, sizeof(md5buf));
 }
 
 static gboolean
@@ -253,7 +244,7 @@ fu_logitech_scribe_device_query_data_size(FuLogitechScribeDevice *self,
 					  guint16 *data_size,
 					  GError **error)
 {
-	guint8 buf[kDefaultUvcGetLenQueryControlSize] = {0x0};
+	guint8 buf[FU_LOGITECH_SCRIBE_UVC_GET_LEN_SIZE] = {0x0};
 	struct uvc_xu_control_query query = {
 	    .unit = unit_id,
 	    .selector = control_selector,
@@ -284,9 +275,9 @@ fu_logitech_scribe_device_query_data_size(FuLogitechScribeDevice *self,
 	*data_size = buf[1] << 8 | buf[0];
 	g_debug("data size query response, size: %u unit: 0x%x selector: 0x%x",
 		*data_size,
-		(guchar)unit_id,
-		(guchar)control_selector);
-	fu_dump_raw(G_LOG_DOMAIN, "UVC_GET_LEN", buf, kDefaultUvcGetLenQueryControlSize);
+		unit_id,
+		control_selector);
+	fu_dump_raw(G_LOG_DOMAIN, "UVC_GET_LEN", buf, FU_LOGITECH_SCRIBE_UVC_GET_LEN_SIZE);
 
 	/* success */
 	return TRUE;
@@ -328,8 +319,8 @@ fu_logitech_scribe_device_get_xu_control(FuLogitechScribeDevice *self,
 		return FALSE;
 	g_debug("received get xu control response, size: %u unit: 0x%x selector: 0x%x",
 		bufsz,
-		(guchar)unit_id,
-		(guchar)control_selector);
+		unit_id,
+		control_selector);
 	fu_dump_raw(G_LOG_DOMAIN, "UVC_GET_CUR", buf, bufsz);
 
 	/* success */
@@ -376,7 +367,7 @@ fu_logitech_scribe_device_send_upd_init_cmd_cb(FuDevice *device, gpointer user_d
 static gboolean
 fu_logitech_scribe_device_write_fw(FuLogitechScribeDevice *self,
 				   FuUsbDevice *usb_device,
-				   GInputStream *stream,
+				   FuInputStream *stream,
 				   FuProgress *progress,
 				   GError **error)
 {
@@ -426,7 +417,7 @@ fu_logitech_scribe_device_write_firmware(FuDevice *device,
 	g_autofree gchar *base64hash = NULL;
 	g_autoptr(GByteArray) end_pkt = g_byte_array_new();
 	g_autoptr(GByteArray) start_pkt = g_byte_array_new();
-	g_autoptr(GInputStream) stream = NULL;
+	g_autoptr(FuInputStream) stream = NULL;
 	g_autoptr(GError) error_local = NULL;
 	g_autoptr(FuUsbInterface) intf = NULL;
 	g_autoptr(GPtrArray) endpoints = NULL;
@@ -580,8 +571,8 @@ fu_logitech_scribe_device_ensure_version(FuLogitechScribeDevice *self, GError **
 
 	/* query current device version */
 	if (!fu_logitech_scribe_device_query_data_size(self,
-						       kLogiUnitIdCameraVersion,
-						       kLogiCameraVersionSelector,
+						       FU_LOGITECH_SCRIBE_UNIT_ID_CAMERA_VERSION,
+						       FU_LOGITECH_SCRIBE_CAMERA_VERSION_SELECTOR,
 						       &data_len,
 						       error))
 		return FALSE;
@@ -603,16 +594,16 @@ fu_logitech_scribe_device_ensure_version(FuLogitechScribeDevice *self, GError **
 	}
 	query_data = g_malloc0(data_len);
 	if (!fu_logitech_scribe_device_get_xu_control(self,
-						      kLogiUnitIdCameraVersion,
-						      kLogiCameraVersionSelector,
+						      FU_LOGITECH_SCRIBE_UNIT_ID_CAMERA_VERSION,
+						      FU_LOGITECH_SCRIBE_CAMERA_VERSION_SELECTOR,
 						      query_data,
 						      data_len,
 						      error))
 		return FALSE;
 
 	/*  nocheck:endian -- MinorVersion byte 0, MajorVersion byte 1, BuildVersion byte 3 & 2 */
-	fwversion =
-	    (query_data[1] << 24) + (query_data[0] << 16) + (query_data[3] << 8) + query_data[2];
+	fwversion = ((guint32)query_data[1] << 24) + ((guint32)query_data[0] << 16) +
+		    ((guint32)query_data[3] << 8) + query_data[2];
 	fu_device_set_version_raw(FU_DEVICE(self), fwversion);
 
 	/* success */

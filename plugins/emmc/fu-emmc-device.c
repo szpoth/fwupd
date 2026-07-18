@@ -351,7 +351,7 @@ fu_emmc_device_check_firmware(FuDevice *device,
 		g_set_error(error,
 			    FWUPD_ERROR,
 			    FWUPD_ERROR_INVALID_FILE,
-			    "firmware data size (%" G_GSIZE_FORMAT ") is not aligned",
+			    "firmware data size (%zu) is not aligned",
 			    fu_firmware_get_size(firmware));
 		return FALSE;
 	}
@@ -376,7 +376,7 @@ fu_emmc_device_write_firmware(FuDevice *device,
 	guint8 ext_csd[512] = {0};
 	guint failure_cnt = 0;
 	g_autofree struct mmc_ioc_multi_cmd *multi_cmd = NULL;
-	g_autoptr(GInputStream) stream = NULL;
+	g_autoptr(FuInputStream) stream = NULL;
 	g_autoptr(FuChunkArray) chunks = NULL;
 	g_autoptr(FuIoctl) ioctl = fu_udev_device_ioctl_new(FU_UDEV_DEVICE(self));
 
@@ -413,7 +413,7 @@ fu_emmc_device_write_firmware(FuDevice *device,
 	arg = fu_memread_uint32(ext_csd + EXT_CSD_FFU_ARG_0, G_LITTLE_ENDIAN);
 
 	/* prepare multi_cmd to be sent */
-	multi_cmdsz = sizeof(struct mmc_ioc_multi_cmd) + 4 * sizeof(struct mmc_ioc_cmd);
+	multi_cmdsz = sizeof(struct mmc_ioc_multi_cmd) + (4 * sizeof(struct mmc_ioc_cmd));
 	multi_cmd = g_malloc0(multi_cmdsz);
 	multi_cmd->num_of_cmds = 4;
 
@@ -523,7 +523,7 @@ fu_emmc_device_write_firmware(FuDevice *device,
 				    FWUPD_ERROR,
 				    FWUPD_ERROR_INVALID_DATA,
 				    "firmware size and number of sectors written "
-				    "mismatch (%" G_GSIZE_FORMAT "/%" G_GSIZE_FORMAT "):",
+				    "mismatch (%zu/%zu):",
 				    total_done,
 				    streamsz);
 			return FALSE;
@@ -537,7 +537,7 @@ fu_emmc_device_write_firmware(FuDevice *device,
 		/* re-enter ffu mode and install the firmware */
 		multi_cmd->num_of_cmds = 2;
 		multi_cmdsz = sizeof(struct mmc_ioc_multi_cmd) +
-			      multi_cmd->num_of_cmds * sizeof(struct mmc_ioc_cmd);
+			      (multi_cmd->num_of_cmds * sizeof(struct mmc_ioc_cmd));
 
 		/* set ext_csd to install mode */
 		multi_cmd->cmds[1].opcode = MMC_SWITCH;
